@@ -431,7 +431,8 @@ def post_proc(args, H, W, fps, q_out, info):
     from packet_counter.rs232 import PulseOutput
 
     out = PulseOutput(args.serial, args.ok_pin, args.reject_pin, args.ok_ms, args.reject_ms, args.gap_ms,
-                      dry_run=args.serial == "none", invert_pins=args.invert_pins)
+                      dry_run=args.serial == "none", invert_pins=args.invert_pins, retry_s=args.pulse_retry_s,
+                      baud=args.serial_baud)
     decode = YOLOXDecoder(H, W)
     cfg = CountConfig(expected=args.expected, conf=args.conf)
     counter = BagCounter(cfg, fps=fps, first_id=args.first_bag_id)
@@ -491,7 +492,8 @@ def post_proc(args, H, W, fps, q_out, info):
             now = time.perf_counter()
             emit({"type": "stats", "frame": i, "fps": round(n_stats / (now - t_stats), 1),
                   "packets_visible": int(len(boxes)), "bags_visible": len(bags), "pulse_errors": out.errors,
-                  "port_reopens": out.reopens, "lag_s": round(lag_max, 2), "skipped": skipped,
+                  "port_reopens": out.reopens, "port_drops": out.drops, "pulses_late": out.late,
+                  "lag_s": round(lag_max, 2), "skipped": skipped,
                   "ignored": n_ignored})
             t_stats, n_stats, lag_max = now, 0, 0.0
     report(counter.finished(last, flush=True), time.perf_counter())
@@ -500,7 +502,8 @@ def post_proc(args, H, W, fps, q_out, info):
     if args.events:
         ok = sum(r["pulse"] == "ok" for r in rows)
         emit({"type": "done", "frames": last + 1, "bags": len(rows), "ok": ok, "reject": len(rows) - ok,
-              "pulses_sent": len(out.log), "pulse_errors": out.errors, "skipped": skipped, "ignored": n_ignored,
+              "pulses_sent": len(out.log), "pulse_errors": out.errors, "pulses_late": out.late,
+              "port_drops": out.drops, "skipped": skipped, "ignored": n_ignored,
               "last_bag_id": max((r["bag_id"] for r in rows), default=args.first_bag_id - 1), "csv": args.csv})
     info.put(("post", busy, rows, len(out.log), out.pins, out.errors, out.port))
 
@@ -508,7 +511,8 @@ def post_proc(args, H, W, fps, q_out, info):
 def rs232_test(args):
     from packet_counter.rs232 import PulseOutput
     out = PulseOutput(args.serial, args.ok_pin, args.reject_pin, args.ok_ms, args.reject_ms, args.gap_ms,
-                      dry_run=args.serial == "none", invert_pins=args.invert_pins)
+                      dry_run=args.serial == "none", invert_pins=args.invert_pins, retry_s=args.pulse_retry_s,
+                      baud=args.serial_baud)
     print("port:", out.port or "NOT FOUND", "| line states before:", out.status())
     for _ in range(3):
         for kind in ("ok", "reject"):
@@ -532,6 +536,10 @@ def main():
     ap.add_argument("--ok-ms", type=int, default=100, help="OK (green) pulse length")
     ap.add_argument("--reject-ms", type=int, default=1200, help="reject (red) pulse length")
     ap.add_argument("--gap-ms", type=int, default=200, help="minimum gap between two pulses")
+    ap.add_argument("--pulse-retry-s", type=float, default=3.0,
+                    help="a pulse lost to an adapter dropout is sent again if the adapter is back within this time")
+    ap.add_argument("--serial-baud", type=int, default=0,
+                    help="0 (default): the lamps do not flash when the port is (re)opened; 9600: the old setting")
     ap.add_argument("--invert-pins", type=lambda s: tuple(int(x) for x in s.split(",") if x), default=(),
                     help="pins that rest ON and switch OFF for a pulse, e.g. '4' or '4,7' (depends on the wiring)")
     ap.add_argument("--rs232-test", action="store_true", help="only pulse OK then reject 3 times, then exit")

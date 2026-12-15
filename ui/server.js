@@ -106,7 +106,8 @@ function healthLine(r) {
   const c = r.counters();
   const line = `health: fps ${fps} (min ${h.n ? h.fpsMin.toFixed(1) : '-'}) | lag max ${h.lagMax.toFixed(2)} s | `
     + `frames skipped ${c.skipped} | bags ${r.totals.bags} (OK ${r.totals.ok}, reject ${r.totals.reject}) | `
-    + `pulse errors ${c.pulseErrors} | serial reopens ${c.reopens} | fragments ignored ${c.ignored} | `
+    + `pulses lost ${c.pulseErrors} | pulses re-sent ${c.late} | adapter drops ${c.drops} | serial reopens ${c.reopens} | `
+    + `fragments ignored ${c.ignored} | `
     + `restarts ${r.restarts} | SoC ${t == null ? '-' : t.toFixed(1) + ' C'} | load ${os.loadavg()[0].toFixed(2)} | `
     + `free mem ${Math.round(os.freemem() / 1048576)} MB | server rss ${Math.round(process.memoryUsage().rss / 1048576)} MB`;
   r.health = { n: 0, fpsSum: 0, fpsMin: Infinity, lagMax: 0 };
@@ -231,12 +232,13 @@ async function startRun(opts, { resumed = false } = {}) {
     logFile: path.join(RESULTS_DIR, `run_${stamp}.log`), logFd: null, startedAt: Date.now(), status: 'starting',
     bags: [], totals: { bags: 0, ok: 0, reject: 0, OK: 0, SHORT: 0, OVER: 0, CHECK: 0 }, stats: null,
     info: { expected, pulses: opts.pulses }, summary: null, error: null, restarts: 0, failures: 0,
-    lastBagId: 0, base: { pulseErrors: 0, reopens: 0, skipped: 0, ignored: 0 },
+    lastBagId: 0, base: { pulseErrors: 0, reopens: 0, drops: 0, late: 0, skipped: 0, ignored: 0 },
     health: { n: 0, fpsSum: 0, fpsMin: Infinity, lagMax: 0 },
   };
   run.counters = function () { // totals over all counter processes of this run
     const s = this.stats || {};
     return { pulseErrors: this.base.pulseErrors + (s.pulse_errors || 0), reopens: this.base.reopens + (s.port_reopens || 0),
+             drops: this.base.drops + (s.port_drops || 0), late: this.base.late + (s.pulses_late || 0),
              skipped: this.base.skipped + (s.skipped || 0), ignored: this.base.ignored + (s.ignored || 0) };
   };
   saveLastRun(opts, true);
@@ -301,6 +303,7 @@ function launch(r) {
     if (r !== run) return;
     const s = r.stats || {};
     r.base.pulseErrors += s.pulse_errors || 0; r.base.reopens += s.port_reopens || 0;
+    r.base.drops += s.port_drops || 0; r.base.late += s.pulses_late || 0;
     r.base.skipped += s.skipped || 0; r.base.ignored += s.ignored || 0;
     r.stats = null; r.ready = false;
     const how = signal || `exit code ${code}`;

@@ -52,8 +52,13 @@ A USB-RS232 adapter (Prolific PL2303) drives the lights through its control line
 | DTR | 4 | reject: SHORT / OVER / CHECK (red) | 1200 ms |
 | GND | 5 | ground | |
 
-Pulses are at least 200 ms apart. If the adapter drops off the USB bus, the pulse is logged and the
-port is reopened before the next one. Test the wiring with `./py.sh rk_count.py --rs232-test`.
+Pulses are at least 200 ms apart. The USB adapter can drop off USB for a moment (electrical
+interference) and come back as another `/dev/ttyUSBn`. A watcher checks the port every 0.5 s, closes it when
+the adapter is gone and reopens it as soon as it is back; a pulse that failed is sent again if the adapter
+is back within 3 s (`--pulse-retry-s`), otherwise it is counted as lost. The port is opened at baud rate 0:
+at a real baud rate Linux switches DTR and RTS on for a moment on every open, which flashed both lamps each
+time the adapter reconnected (`--serial-baud 9600` restores the old behaviour). The run log's health line
+counts adapter drops, pulses re-sent and pulses lost. Test the wiring with `./py.sh rk_count.py --rs232-test`.
 
 ## Web UI
 
@@ -89,7 +94,7 @@ each reconnect, and a health line every minute:
 
 ```
 2026-12-15 09:13:08 health: fps 25.5 (min 0.9) | lag max 0.60 s | frames skipped 285 | bags 9 (OK 9, reject 0) |
-  pulse errors 0 | serial reopens 0 | fragments ignored 0 | restarts 1 | SoC 84.4 C | load 7.07 | free mem 3392 MB | server rss 50 MB
+  pulses lost 0 | pulses re-sent 0 | adapter drops 0 | serial reopens 0 | fragments ignored 0 | restarts 1 | SoC 84.4 C | load 7.07 | free mem 3392 MB | server rss 50 MB
 ```
 
 The run that should resume after a restart is kept in `state/last_run.json`.
@@ -216,9 +221,11 @@ count_packets.py, benchmark.py, speed_test.py    PC version and benchmarks
 
 ## Known issues
 
-- **USB-RS232 adapter drops** ("disabled by hub (EMI?)" in `dmesg`) about every 6 minutes near the
-  lamps. A pulse can be lost when it happens. Use a shielded cable, a ferrite on the USB lead, flyback
-  diodes on the relay coils, and a separate supply for the lamps.
+- **USB-RS232 adapter drops** ("disabled by hub (EMI?)" in `dmesg`), every 1 to 6 minutes near the
+  lamps. The software now re-sends the pulse and no longer flashes the lamps on reconnect, but a pulse is
+  late by about a second, or lost if the adapter stays away for more than 3 s. The cause is electrical: use
+  flyback diodes on the relay coils, a separate supply for the lamps, a USB isolator, a ferrite and a
+  shielded cable, or drive the lamps from the board's GPIO through an opto-isolated relay module.
 - **Heat:** the SoC runs at 72 to 78 C while counting (passive cooling starts at 75 C, 85 C is the next
   limit). Fit a heatsink and fan in the cabinet.
 
@@ -256,6 +263,7 @@ GStreamer itself (base, good and bad plugins) was already on the board.
 ```sh
 python tests/test_counter.py
 python tests/test_lag.py
+python tests/test_rs232.py   # needs pyserial; simulated adapter that drops off USB
 ```
 
 Replays the detections the board recorded for the sample video (`tests/data/sample_boxes.npz`) through the
