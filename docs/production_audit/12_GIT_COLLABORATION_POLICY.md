@@ -18,6 +18,14 @@ The verification in `13_STAGE_1_VERIFICATION_REPORT.md` used source commit `6385
 
 This is a local ref comparison at the time of inspection; no claim is made about remote changes not yet represented in the local tracking ref. The documents created/updated for this verification remain uncommitted and separate from application source.
 
+## Stage 2 preflight snapshot
+
+At the start of Stage 2, branch `production-readiness-audit` and local `origin/production-readiness-audit` both pointed to `43f768ba86255f315b117c96c3c5fe4fe0db2cbb`; `git status --short` was clean. Local divergence from `origin/main` was `2 0` (ahead, behind). The owner reported that the remote fetch/synchronization checkpoint was complete; the local references were inspected without fetching. `main` remained at the original baseline while local `origin/main` included the upstream reference-video commit. The only post-baseline product-tree changes were README/sample video integration; this audit found no upstream application source changes affecting the Stage 1 findings. Stage 2 documentation is associated with source commit `43f768ba86255f315b117c96c3c5fe4fe0db2cbb` and remains uncommitted.
+
+## Stage 2 closure / Stage 3A planning snapshot
+
+Preflight was performed on `production-readiness-audit` at HEAD `43f768ba86255f315b117c96c3c5fe4fe0db2cbb`; local `origin/production-readiness-audit` matched and divergence from local `origin/main` was `2 0`. HEAD has not moved since the Stage 2 checkpoint and no source changes were present. The shared worktree already contained uncommitted audit documents plus an unattributed untracked `docs/production_audit/Stage_2.tar.xz`; it was preserved. This planning stage adds audit documents only. Active source files owned by the concurrent developer are not knowable from Git status; obtain that developer's file list before any Stage 3A test seam or remediation touches source.
+
 ## Change review record template
 
 For each later work stage, record:

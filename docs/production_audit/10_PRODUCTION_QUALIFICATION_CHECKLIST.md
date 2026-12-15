@@ -1,6 +1,6 @@
 # Production qualification checklist (cumulative)
 
-This is a cumulative checklist for subsequent audit and qualification stages. Stage 1 entries describe what was inspected now; later rows remain open. A checklist item is not an authorization to execute restricted work. Obtain explicit approval before remediation, runtime testing, benchmarking, conversion, hardware access, deployment or production change.
+This is a cumulative checklist. Stage 1 and Stage 2 static-audit records are historical evidence; software baseline, video/model and hardware qualification are distinct acceptance activities. A checklist item is not authorization to execute restricted work. Obtain explicit approval before implementation, test execution, benchmarking, conversion, hardware access, deployment or production change.
 
 ## Stage 1 — repository discovery and as-is reconstruction
 
@@ -28,10 +28,12 @@ This is a cumulative checklist for subsequent audit and qualification stages. St
 - [x] Add separately supported F-010 for raw one/three-output and rectangular input limitations in the RK benchmark utility; production decoder source remains unchanged.
 - [x] Do not access board, recreate the local environment, install packages, run application code, commit or push.
 
-## Stage 2 — owner requirements and evidence collection (open)
+## Stage 2 carry-forward — owner requirements and evidence (open)
 
 - [ ] Confirm product scope, expected count/geometry, operating envelope, acceptance metrics, uncertainty policy and safety behavior.
 - [ ] Confirm authoritative source branch/tag and model release owner.
+- [ ] Obtain owner-approved labels, sensor semantics, thresholds, failure policy, latency boundary and model provenance.
+- [ ] Confirm concurrent developer active files before any future source remediation.
 - [x] Obtain owner-supplied board identity, OS/kernel, architecture, system Python, service/listener and USB serial inventory.
 - [ ] Obtain independently verified target driver/library/runtime versions, effective app interpreter, actual service/install configuration and deployed application commit.
 - [ ] Obtain model provenance, exact artifact build record, tensor metadata and approved reference outputs.
@@ -39,7 +41,7 @@ This is a cumulative checklist for subsequent audit and qualification stages. St
 - [ ] Confirm serial adapter, wiring, polarity, pulse timing and failure handling.
 - [ ] Confirm deployment network boundary, access policy, service identity, retention and rollback practices.
 
-## Stage 3 — static technical review closure (open)
+## Cross-stage technical evidence gaps (open)
 
 - [x] Reconcile the disputed RK score expression algebraically with exported logits and the PC/benchmark probability product (F-001 rejected).
 - [ ] Verify the production binary's actual tensor metadata and score/output parity with approved model fixtures.
@@ -51,27 +53,44 @@ This is a cumulative checklist for subsequent audit and qualification stages. St
 - [ ] Confirm report schema, CSV durability/retention and event semantics against requirements.
 - [ ] Add findings and evidence without removing prior finding IDs.
 
-## Stage 4 — controlled PC verification (open; approval required)
+## Stage 2 — static functional, reuse and production engineering audit (complete)
 
-- [ ] Provision an approved, isolated PC environment only after dependency scope is agreed.
-- [ ] Acquire approved reference models and dataset; record hashes.
-- [ ] Run static/import validation and PC baseline on fixed, labeled input set.
-- [ ] Capture detections, per-bag counts, confusion/error statistics, latency and resource usage.
-- [ ] Compare outputs against approved expected records.
+- [x] Verify branch, exact HEAD, worktree and local divergence before review; record `43f768ba86255f315b117c96c3c5fe4fe0db2cbb` and report owner sync checkpoint without fetching/integration.
+- [x] Compare post-baseline source changes and assess impact on Stage 1 findings; source changes were limited to README/sample integration.
+- [x] Record approved biscuit pre-pack/post-pack scope separately from unresolved operating and acceptance decisions.
+- [x] Inspect grouping, tracking, vote/finalization and virtual trigger; distinguish algorithmic risk F-015 from a proven accuracy defect.
+- [x] Inspect DCD mapping and serial output/reconnect/reporting paths; record F-011–F-013.
+- [x] Inspect process/queue/shared-memory lifecycle and UI retention; record F-017/F-018.
+- [x] Verify reference asset tracking, size and hashes; close F-002 and retain F-007/F-019 evidence gaps.
+- [x] Prepare minimal common-runtime boundaries and ordered remediation proposal without source changes.
 
-## Stage 5 — RK3566 hardware and integration qualification (open; hardware and approval required)
+- [x] Close Stage 2 static audit findings classification and preserve F-001/F-002/F-009 historical dispositions.
+- [x] Separate Stage 2 static completion from software, video/model and physical production acceptance.
+- [x] Add future MQTT analytics publishing as deferred release scope; current application remains standalone.
 
-- [ ] Confirm exact target OS/kernel/runtime/driver ABI and device permissions.
-- [ ] Validate RKNN model load, input/output tensor contract, quantization and deterministic reference frame detections.
-- [ ] Validate PyAV/OpenCV acquisition for approved cameras, codecs, resolutions and network conditions.
-- [ ] Validate full pipeline throughput, latency, queue pressure, thermal behavior, memory/storage and prolonged operation.
-- [ ] Validate bag grouping/tracking/voting on controlled good/short/overlap/partial/occlusion cases.
-- [ ] Validate RS232 idle levels, pulse widths, pin mapping, disconnect/reconnect, safe shutdown and output fault policy with approved electrical setup.
-- [ ] Validate Node UI start/stop, uploads, SSE/MJPEG, CSV download, client disconnect and process recovery.
-- [ ] Validate systemd startup/restart/logging and rollback on actual target.
-- [ ] Record raw logs, artifacts, configuration, environment identity and operator approvals.
+## Stage 3A — hardware-independent software baseline (planned; owner approval required)
 
-## Stage 6 — production release decision (open)
+- [ ] Agree baseline test harness and exact test inventory in `28_STAGE_3A_TEST_CATALOGUE.md`.
+- [ ] Create deterministic synthetic detection, fake serial and controlled worker/queue fixtures; no production model, board, Docker or VM required.
+- [ ] Establish baseline results for counting/tracking, serial behavior, pipeline lifecycle and current CLI/UI parameter mapping.
+- [ ] Record expected reproducers for F-011 and F-017; investigate F-015/F-018 without treating suspected risks as confirmed defects.
+- [ ] Address independently reproducible software defects in separately reviewable changes, after concurrency check; do not change counting algorithm without evidence.
+- [ ] Repeat the approved suite and record interpreter/dependency versions, seed/fixtures, logs and outcomes.
+
+## Stage 3B — controlled video and model-based baseline (planned; separate evidence gate)
+
+- [ ] Obtain hashed approved pre/post footage, per-unit ground truth, matching PC model and RKNN provenance/contract metadata.
+- [ ] Qualify detection and counting outcomes against approved units/labels, including edge cases; report errors/uncertain results and measured PC performance.
+- [ ] Freeze model/video/label/config hashes and capture per-frame detections, per-unit decisions, error statistics and PC latency/resource measurements.
+- [ ] Stage 3B evidence gaps do not block Stage 3A software-only tests.
+
+## Stage 3C — physical RK3566 baseline (planned; hardware and approval required)
+
+- [ ] Verify deployed runtime/model/driver, camera, DCD, DTR/RTS, service and electrical signaling on the actual target.
+- [ ] Establish target latency, throughput, thermal, memory, disconnection/recovery and 24x7 soak evidence.
+- [ ] Stage 3C hardware gaps do not block Stage 3A software-only tests.
+
+## Stage 4 — production release decision (open)
 
 - [ ] Resolve or formally accept each finding with named owner and evidence.
 - [ ] Verify production checklist against approved acceptance criteria.

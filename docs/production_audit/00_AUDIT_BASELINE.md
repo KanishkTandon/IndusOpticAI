@@ -47,3 +47,7 @@ Claims are separated into documentation statements, source-confirmed behavior, p
 ## Stage 1 outputs
 
 The documents in this directory form the Stage 1 record. The findings register and qualification checklist are cumulative and should be appended to by later authorized audit stages. Stage 1 does not authorize remediation, optimization, runtime testing, model conversion, deployment changes, or subsequent stages.
+
+## Stage 2 source checkpoint
+
+Stage 2 static review is tied to integrated source commit `43f768ba86255f315b117c96c3c5fe4fe0db2cbb` on `production-readiness-audit`. At preflight the worktree was clean, the branch matched its local `origin/production-readiness-audit`, and it was two commits ahead of and zero behind local `origin/main`; the owner reported completing the remote fetch/synchronization checkpoint. No fetch or integration was performed. Between the original baseline and this checkpoint the upstream change added the owner-confirmed post-packing sample video and a README reference; no application source, dependency, or model changes were found. See `24_STAGE_2_COMPLETION_REPORT.md` for the Stage 2 audit boundary and findings impact.

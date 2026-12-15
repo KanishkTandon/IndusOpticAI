@@ -29,4 +29,4 @@ Only manual instructions are present: copy the service file, run `systemctl daem
 
 ## Qualification items
 
-At a later approved stage, inspect the board's actual OS/kernel/runtime versions, unit content and enablement, application path/revision, effective permissions, Python module provenance, `librknnrt.so` and driver pairing, camera/USB device nodes, free storage, service journal, network reachability/access controls, and backup/rollback process. No SSH or hardware testing was attempted in Stage 1.
+At a later approved stage, inspect the board's actual OS/kernel/runtime versions, unit content and enablement, application path/revision, effective permissions, Python module provenance, `librknnrt.so` and driver pairing, camera/USB device nodes, free storage, service journal, network reachability/access controls, and backup/rollback process. No SSH or hardware testing was attempted in Stages 1 or 2. Static inspection also found that systemd supervises Node but not the Python counter child; see F-017 and the Stage 2 pipeline audit. Board inventory details are owner-supplied and do not establish the deployed unit contents or runtime.

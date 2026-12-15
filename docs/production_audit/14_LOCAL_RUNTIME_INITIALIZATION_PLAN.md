@@ -1,10 +1,10 @@
 # Local runtime initialization plan
 
-This is a plan only. Stage 1 verification did not delete/recreate `.venv/`, install packages, run the app, or change dependency manifests.
+This is a plan and owner-reported environment record. The owner reports that the authorized project-local `.venv/` is already initialized and validated; Stage 2 did not inspect, modify, or execute it.
 
 ## Scope
 
-Prepare one isolated **Linux x86_64 / Python 3.12** environment for the PC application and future local functional checks. Keep it separate from YOLOX/RF-DETR training, RKNN conversion and the aarch64 board runtime. The owner has approved replacing the disposable Python 3.14.4 environment, but actual replacement is deferred until a later authorized work stage.
+Use one isolated **Linux x86_64 / Python 3.12** environment for the PC application and future local functional checks. Keep it separate from YOLOX/RF-DETR training, RKNN conversion and the aarch64 board runtime. The former Python 3.14.4 environment was declared disposable and Python 3.12 approved. The owner reports the project-local `.venv/` is now initialized and validated: Python 3.12.13, NumPy 2.5.5, OpenCV 5.1.0.95, OpenVINO 2026.5.1 and FFmpeg 8.0.1; Linux x86_64; OpenVINO CPU and GPU devices discovered; dependency consistency passed. These are owner-supplied results, not independently reproduced in Stage 2.
 
 ## Minimal PC runtime dependencies
 
@@ -16,16 +16,14 @@ Prepare one isolated **Linux x86_64 / Python 3.12** environment for the PC appli
 
 The application imports `cv2` and shared counter code imports `cv2`/NumPy; OpenVINO is imported when detector construction occurs. CSV, CLI, timing, paths and file operations use the standard library. No training, RKNN, PyTorch, Transformers or Node packages are required for the OpenVINO PC CLI. `ffmpeg` on `PATH` is optional per manifest/source and is used by `open_video()` for file decoding when present; OpenCV is the fallback. Camera checks additionally require an available Linux video device and permissions.
 
-This is a manifest-based plan, not a promise that these exact package versions resolve for Python 3.12 on Linux x86_64. No package-index lookup, resolution or install was performed. Later setup should stop and record any resolver/native-wheel issue before changing versions; do not silently alter the manifest as part of initialization.
+The reported environment corresponds to the intended PC-runtime separation. It does not establish that future manifest resolution is reproducible or validate application execution. No package installation or application execution was performed during Stage 2.
 
 ## Planned initialization sequence (future stage)
 
-1. Recheck Git branch/status/divergence under [collaboration policy](12_GIT_COLLABORATION_POLICY.md), confirm no concurrent owner activity is using `.venv/`, and preserve the current audit documentation.
-2. Confirm a Python 3.12 interpreter for Linux x86_64 is available. Do not rely on `setup_runtime.bat`: it is Windows-specific and its `uv` path selects Python 3.11.
-3. Recreate the disposable `.venv/` using Python 3.12 (or use a separately named PC venv if concurrent work is using `.venv/`).
-4. Install only the contents of `requirements-pc.txt` into that venv. Do not install training, conversion or board requirements into it.
-5. Record interpreter path/version, OS/architecture, resolved package versions, install output and OpenVINO device list before any functional run. Runtime device availability is not established by the manifest.
-6. For local functional execution, supply a matching PC OpenVINO model and sample/reference video, then run only after authorization for that later verification step. A camera test is optional and requires accessible camera hardware.
+1. Before any later test, recheck Git branch/status/divergence under [collaboration policy](12_GIT_COLLABORATION_POLICY.md) and coordinate access to `.venv/` with the concurrent developer.
+2. Preserve the owner-reported environment versions above; verify them only if a later stage explicitly needs reproducibility evidence.
+3. Keep training, conversion and board runtime in separate environments and manifests.
+4. For local functional execution, obtain a matching PC inference model and approved labeled video/expected results; execute only when that stage is authorized. Camera testing is optional and requires accessible camera hardware.
 
 ## Missing assets for functional execution
 
