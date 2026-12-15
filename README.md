@@ -42,6 +42,16 @@ single frames often flicker by one packet (a half-hidden packet scored just unde
 weak box on the overlap of two packets); without it about 5% of full bags were flagged CHECK on a
 re-compressed RTSP stream. All limits are in `CountConfig` in `packet_counter/counter.py`.
 
+**Camera distance.** Only frames in which the whole bag is in view are counted, so leave belt above and
+below a bag: ideally the bag takes about two thirds of the frame height. If the camera is so close that a bag
+nearly fills the frame (a phone video tested on 15 Dec 2026: 92% of the height), each bag is fully in view
+for only 0.15 to 0.3 s and the vote has few frames, so more bags come out CHECK. The counter also guards
+against what goes wrong at that distance: a bag still coming in (touching the edge it enters from) is not
+decided, and what it counted before is dropped, because the packets cut by the edge are not detected and
+the visible part can look like a complete bag (that phone video's 7th bag of 30 was rejected as 12); once
+the normal bag height is known, a part shorter than 80% of it never counts as a whole bag; and the end of
+one bag is not joined to the start of the next.
+
 ### RS232 lights
 
 A USB-RS232 adapter (Prolific PL2303) drives the lights through its control lines:
@@ -268,8 +278,9 @@ python tests/test_rs232.py   # needs pyserial; simulated adapter that drops off 
 
 Replays the detections the board recorded for the sample video (`tests/data/sample_boxes.npz`) through the
 counter: 9 bags of 30; the same with every 2nd and 3rd frame; a bag hidden for 0.85 s (was counted twice);
-an arm hiding one row of a bag (was a false reject plus an extra bag); two bags touching; and 20 loops of
-the video with no per-bag data left behind (memory used to grow with every bag).
+an arm hiding one row of a bag (was a false reject plus an extra bag); two bags touching; a simulated close
+camera where a bag nearly fills the frame (4 cases; every bag used to be decided from a partly entered view,
+6 to 21 packets); and 20 loops of the video with no per-bag data left behind (memory used to grow with every bag).
 `test_lag.py` checks that a burst at connect, a constant delay or network jitter does not look like lag,
 while a real backlog does.
 

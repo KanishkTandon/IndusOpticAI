@@ -118,6 +118,39 @@ def test_memory_constant():
     return time.perf_counter() - t0
 
 
+def close_camera_frames(n_bags=8, frame_h=500, v=6.0, gap=90, pitch=43, ph=40, keep=0.6):
+    """Synthetic boxes for a camera so close that a bag (3 x 10 packets, moving down) nearly fills the frame, as in
+    a phone video. A packet cut by the frame edge is only detected while `keep` of it is in view (every 7th frame
+    `0.85`, like a detector that flickers), so a bag entering at the top shows no packets at its top edge."""
+    bag_h = 9 * pitch + ph
+    frames = []
+    for fi in range(int((n_bags * (bag_h + gap) + frame_h) / v)):
+        need = (0.85 if fi % 7 == 0 else keep) * ph
+        boxes = [(x, max(y1, 0), x + 70, min(y1 + ph, frame_h))
+                 for k in range(n_bags) for r in range(10)
+                 for y1 in [fi * v - bag_h - k * (bag_h + gap) + r * pitch]
+                 if min(y1 + ph, frame_h) - max(y1, 0) >= need for x in (20, 95, 170)]
+        frames.append(np.array(boxes, np.float32).reshape(-1, 4))
+    return frames, frame_h
+
+
+def test_close_camera():
+    """A bag that has only partly come in must not be decided (the 7th bag of a phone video was rejected as 12
+    packets that way), and the end of one bag must not be joined to the start of the next."""
+    cases = [dict(v=6.0), dict(v=4.0), dict(v=6.0, keep=0.75),
+             dict(frame_h=870, pitch=80, ph=75, v=4.0, gap=60)]  # bag 92% of the frame height, like the phone video
+    for kw in cases:
+        frames, h = close_camera_frames(**kw)
+        c = BagCounter(CountConfig(), fps=60)
+        rows = []
+        for i, b in enumerate(frames):
+            c.update(i, b, h)
+            rows += c.finished(i)
+        rows += c.finished(len(frames) - 1, flush=True)
+        assert summary(rows) == [(30, "OK")] * 8, (kw, summary(rows))
+        assert [r["bag_id"] for r in rows] == list(range(1, 9)), (kw, [r["bag_id"] for r in rows])
+
+
 if __name__ == "__main__":
     ref = test_sample()
     print("sample: 9 x 30 OK")
@@ -125,5 +158,6 @@ if __name__ == "__main__":
     test_bag_hidden(ref); print("bag hidden 0.85 s: still 9 x 30 OK")
     test_bag_split_by_arm(ref); print("bag split by an empty band: no extra bag, 9 x 30 OK")
     test_two_bags_touching(); print("two touching bags: split into 30 + 30")
+    test_close_camera(); print("close camera (bag fills the frame), 4 cases: 8 x 30 OK, no extra bag numbers")
     dt = test_memory_constant(); print(f"20 loops of the sample (160 bags): no state left behind ({dt:.1f} s)")
     print("all passed")

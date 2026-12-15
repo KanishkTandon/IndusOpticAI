@@ -36,6 +36,8 @@ class CountConfig:
     lost_s: float = 1.0         # a hidden bag keeps its id for this long (s)
     merge_ratio: float = 1.10   # groups that together fit in this x a normal bag's height are one bag
     split_ratio: float = 1.60   # a group taller than this x a normal bag's height is two bags touching
+    full_height: float = 0.80   # "fully visible" also needs this x a normal bag's height (an entering part whose
+                                # edge row is not detected can look complete)
 
 
 def group_into_bags(boxes: np.ndarray, gap_px: float) -> list[np.ndarray]:
@@ -143,6 +145,11 @@ class BagCounter:
         again, and two bags touching each other are split at their largest gap
       * a short-lived group that disappears in mid-view without ever being counted properly is ignored instead of
         triggering a reject (it is reported in `ignored`)
+      * close cameras, where a bag nearly fills the frame: a bag still entering the view (touching the edge it
+        comes in from) is never decided and its earlier counts are dropped; once the normal bag height is known a part shorter than
+        `full_height` of it does not count as fully visible. The end of a leaving bag (cut by one edge) and the
+        start of the next (cut by the other) are never joined into one bag, nor are two parts when a tracked bag
+        covers only one of them
     """
     cfg: CountConfig
     fps: float = 30.0
@@ -155,6 +162,7 @@ class BagCounter:
         self.tracker = BagTracker(max_lost=max(3, int(self.fps * self.cfg.lost_s)), first_id=self.first_id)
         self.last_full: dict = {}
         self.was_full: dict = {}       # tid -> fully visible when last seen (False = leaving / entering)
+        self.entering: dict = {}       # tid -> touching the edge it comes in from when last seen (more still to come)
         self.heights: dict = defaultdict(list)
         self.decided: dict = {}        # tid -> (packet_count, status), until its track is gone
         self.bag_heights: deque = deque(maxlen=15)
@@ -164,15 +172,28 @@ class BagCounter:
     def bag_height(self) -> float | None:
         return float(np.median(self.bag_heights)) if len(self.bag_heights) >= 3 else None
 
-    def _regroup(self, boxes: np.ndarray, groups: list[np.ndarray]) -> list[np.ndarray]:
+    def _regroup(self, boxes: np.ndarray, groups: list[np.ndarray], frame_h: float = 1e9,
+                 fi: int | None = None) -> list[np.ndarray]:
         hb = self.bag_height()
         if hb is None or len(boxes) == 0:
             return groups
         top = lambda g: boxes[g, 1].min()
         bot = lambda g: boxes[g, 3].max()
+        preds = [self.tracker.predict(t, fi) for t in self.tracker.tracks] if fi is not None else []
+
+        def covered(g, p):  # share of the group's height inside a tracked bag's predicted box
+            return max(0.0, min(bot(g), p[3]) - max(top(g), p[1])) / max(bot(g) - top(g), 1.0)
+
+        def two_bags(a, b):  # a tracked bag covers one part but not the other: they are different bags
+            return any((covered(a, p) >= 0.5) != (covered(b, p) >= 0.5) for p in preds)
+
         merged = []
         for g in sorted(groups, key=top):  # an empty band across one bag: join the parts again
-            if merged and bot(g) - top(merged[-1]) <= self.cfg.merge_ratio * hb:
+            # a part cut by the top edge and a part cut by the bottom edge are the start of one bag and the end of
+            # the one before (close camera), not one bag with a band across it
+            ends = top(merged[-1]) <= self.cfg.edge and bot(g) >= frame_h - self.cfg.edge if merged else False
+            if (merged and not ends and bot(g) - top(merged[-1]) <= self.cfg.merge_ratio * hb
+                    and not two_bags(merged[-1], g)):
                 merged[-1] = np.concatenate([merged[-1], g])
             else:
                 merged.append(g)
@@ -195,14 +216,21 @@ class BagCounter:
     # ---------------------------------------------------------------- per frame
     def update(self, fi: int, boxes: np.ndarray, frame_h: int):
         """Feed one frame's packet boxes. Returns [(bag_id, packet_idx, bag_box, fully_visible), ...]."""
-        groups = self._regroup(boxes, group_into_bags(boxes, self.cfg.gap))
+        groups = self._regroup(boxes, group_into_bags(boxes, self.cfg.gap), frame_h, fi)
         groups = [g for g in groups if len(g) >= self.cfg.min_packets]
         bag_boxes = np.array([[boxes[g, 0].min(), boxes[g, 1].min(), boxes[g, 2].max(), boxes[g, 3].max()]
                               for g in groups], np.float32).reshape(-1, 4)
         out = []
+        hb, vy, e = self.bag_height(), float(self.tracker.v[1]), self.cfg.edge
         for g, bb, tid in zip(groups, bag_boxes, self.tracker.update(bag_boxes, fi)):
-            full = bool(bb[1] > self.cfg.edge and bb[3] < frame_h - self.cfg.edge)
+            at_top, at_bottom = bb[1] <= e, bb[3] >= frame_h - e
+            full = not at_top and not at_bottom and (hb is None or bb[3] - bb[1] >= self.cfg.full_height * hb)
             self.was_full[tid] = full
+            # moving down (vy > 0) a bag comes in at the top; moving up, at the bottom. Speed unknown: no rule
+            self.entering[tid] = bool((vy > 0.5 and at_top and not at_bottom) or (vy < -0.5 and at_bottom and not at_top))
+            if self.entering[tid] and tid not in self.decided:  # anything counted so far was only part of it
+                for d in (self.counts, self.heights, self.last_full):
+                    d.pop(tid, None)
             if tid not in self.decided:
                 self.first_seen.setdefault(tid, fi)
                 self.last_seen[tid] = fi
@@ -228,6 +256,8 @@ class BagCounter:
             if not flush:
                 if fi - self.last_full.get(tid, fi) < self.cfg.exit_frames or hidden_mid_view:
                     continue
+                if alive and self.entering.get(tid, False):  # partly in view and still coming in: wait for the rest
+                    continue
             final, status, agreement = verdict(c, self.cfg)
             vanished = not alive or self.tracker.lost(tid, fi) > 0
             if len(c) < self.cfg.min_frames:
@@ -247,6 +277,7 @@ class BagCounter:
             del self.decided[tid]
         for tid in [t for t in self.was_full if t not in self.tracker.tracks and t not in self.counts]:
             del self.was_full[tid]
+            self.entering.pop(tid, None)
         return rows
 
     def _forget(self, tid: int, keep: bool):
@@ -254,6 +285,7 @@ class BagCounter:
             d.pop(tid, None)
         if not keep:
             self.was_full.pop(tid, None)
+            self.entering.pop(tid, None)
 
     def display(self, tid: int):
         """(packet_count, status) for drawing: the decision once made, else the vote so far; None if no votes."""
