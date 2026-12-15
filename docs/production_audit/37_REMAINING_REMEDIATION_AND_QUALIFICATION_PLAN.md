@@ -1,4 +1,6 @@
-# Remaining remediation and qualification plan
+# Remaining remediation and qualification plan (historical; superseded)
+
+This Stage 3A-era plan is preserved as historical audit evidence. Its original ordering, owner questions and package descriptions are superseded for current developer implementation by the authoritative Round 2 plan `41_DEVELOPER_REMEDIATION_HANDOFF.md` and ownership tracker `42_DEVELOPER_WORK_ITEM_TRACKER.csv`. Use those current documents for W-01–W-08; do not infer current priority from this earlier table.
 
 This plan is ordered by dependency and may be reviewed as independently testable work packages. It does not authorize source changes. Recheck the collaboration policy and branch state before each package. Keep the existing counting algorithm until approved labeled evidence shows a need to change it.
 

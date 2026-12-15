@@ -4,13 +4,14 @@ This policy applies to all subsequent IndusOpticAI audit and implementation work
 
 ## Required controls
 
-1. Never make changes directly on `main`. Use the designated `production-readiness-audit` branch unless the owner explicitly directs otherwise.
+1. Never make changes directly on `main`. Use the audit branch currently designated by the owner (Round 2: `production-baseline-testing`; earlier stages used `production-readiness-audit`). Production implementation belongs on the existing developer-owned branch; do not switch branches without owner instruction.
 2. Preserve original baseline commit `6385765600fcd1f611237db8205eed8ae8feab44`. Do not rewrite or replace it.
 3. Before each work stage, inspect `git status --short`, the current branch and commit, and local branch divergence from the relevant remote tracking ref. Record the result. Local refs do not prove the remote server has not advanced unless a fetch is separately authorized; do not fetch by default.
 4. Record the exact source commit associated with every audit result. Findings discovered against a new source commit must state that commit and whether earlier findings are affected.
 5. Never automatically merge, rebase, pull, resolve conflicts, reset, commit or push. These operations require explicit owner instruction. Preserve other developers' changes and ask for coordination before touching files they are actively modifying.
 6. Before application remediation, identify every affected file, inspect the current worktree and source history for concurrent changes, and report upstream changes that invalidate or alter existing findings. Keep audit documentation and application changes independently reviewable.
 7. Do not use branch switches, stashes, worktrees or equivalent integration steps to sidestep concurrent changes or approval boundaries. Do not overwrite another developer's edits.
+8. Under the current owner-approved split, the existing developer implements production work items on `dev`, preserves existing work, fetches current refs, records the exact source checkpoint and pushes implementation commits to `dev`. Before work begins, the developer selectively imports only the approved handoff documents from the immutable published audit commit described in `44_DEVELOPER_ONBOARDING_AND_DOCUMENT_MANIFEST.md`; do not merge the complete audit branch or import independent qualification tests. The audit workstream remains limited to source review, independent tests, documentation and independently authorized integration/qualification. A developer completion report or pushed commit is not independent acceptance. Review the exact pushed commit and rerun affected qualification before recommending acceptance. No automatic integration, commit or push is permitted.
 
 ## Stage 1 verification snapshot
 

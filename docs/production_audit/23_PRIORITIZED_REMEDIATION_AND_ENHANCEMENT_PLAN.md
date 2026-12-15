@@ -2,6 +2,10 @@
 
 This is a proposal for owner review, not implementation authorization. The integrated Stage 3A baseline was executed at `037d0e6d0fe88b3e7542e961031722e54f61276b`; results and updated packages are in `37_REMAINING_REMEDIATION_AND_QUALIFICATION_PLAN.md`. Stage 3A software-only reproducibility is independent of Stage 3B model/footage and Stage 3C hardware evidence. Preserve small independently reviewable changes and recheck collaboration state before each package. Keep the existing counting algorithm unless controlled evidence justifies a change.
 
+**Historical plan:** this document's earlier package table and pre-Round-2 sequence are retained as audit history and are superseded for current implementation by W-01–W-08 in `41_DEVELOPER_REMEDIATION_HANDOFF.md`. Document 41 is authoritative. Round 2 disposition is based on integrated HEAD `6f5e1ae77060d5751003431581180a2eed2f122c`; the audit does not implement the work items.
+
+### Historical Stage 2 proposal table (superseded)
+
 | Order | Work package | Basis / intended result | Likely files | Dependency and qualification | Concurrency risk |
 |---|---|---|---|---|---|
 | 0 | Requirements and release evidence | Resolve F-003/006/007/019 and owner decisions: unit labels, accuracy/uncertain policy, trigger semantics, latency boundary, serial fault behavior, deployed version. | Audit docs first; then config/model metadata only with approval | Required before algorithm acceptance; artifacts hashes and reviewed acceptance criteria | Low source overlap; coordinate owner/developer artifacts |
@@ -21,8 +25,18 @@ This is a proposal for owner review, not implementation authorization. The integ
 
 The approved Stage 3A catalogue contains 36 cases: 14 counting/tracking, 8 serial, 8 pipeline lifecycle, 5 CLI/configuration and 1 UI-to-runner mapping case. Dispositions are in `33_STAGE_3A_TEST_RESULTS_AND_COVERAGE_MATRIX.md`; the UI mapping case is blocked and several cases are probes/limitations, so catalogue completion does not mean all product requirements pass.
 
-## Current remaining package order
+## Historical pre-Round-2 package order (superseded)
 
-Use the updated dependency and concurrency table in `37_REMAINING_REMEDIATION_AND_QUALIFICATION_PLAN.md`. Recommended first source package is F-011 output intent/operation reporting. Then obtain owner pulse-delivery policy before changing retries (F-012), complete the residual F-017 failure path, and resolve F-021 restart semantics. F-020 requires retention and disk-budget decisions. Asset/model/accuracy and physical target work remain separate Stage 3B/3C gates. No source changes are authorized by this plan.
+This earlier sequence recommended F-011 first and predates the accepted Round 2 disposition. It is retained only as history. Follow document 41 for current ownership and sequence.
 
 Before each package: inspect branch, exact HEAD, status and local divergence; ask other developer which listed files are active; compare new upstream source to the finding evidence; keep audit docs and source changes separately reviewable. Do not merge/rebase/commit/push automatically.
+
+## Round 2 implementation order (owner-approved handoff)
+
+1. W-04 (F-022) fix silent loss of plausible insufficient-evidence units, with noise controls; W-01 (F-011/D01) separate business decision from correlated output status.
+2. W-02 (F-012/F-023, D02) bounded output queue, pre-send expiry, safe retry/cancel and bounded shutdown; requires W-01 event IDs and owner-configured validity values.
+3. W-03 (F-017/D03) structured parent failures, peer termination/join and complete cleanup in existing multiprocessing.
+4. W-06 (F-020/D05) seven-day/500 MB operational log+CSV cleanup.
+5. W-05 (F-021/D04) new session on restart and uncertain partial units, qualified with labeled footage and owner evidence thresholds.
+6. W-07 (F-013/F-014) validated profile, pre/post processors and selectable virtual/DCD trigger after sensor semantics and pre-pack evidence are supplied.
+7. W-08: provide offline/model provenance evidence, then separately complete Stage 3B and 3C qualification. MQTT and future application profiles remain excluded.

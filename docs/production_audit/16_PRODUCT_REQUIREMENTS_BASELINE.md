@@ -1,6 +1,6 @@
 # Stage 2 product requirements baseline
 
-**Evidence checkpoint:** source commit `43f768ba86255f315b117c96c3c5fe4fe0db2cbb`; approved owner direction as supplied for Stage 2. This document separates approved requirements from design proposals and unresolved decisions.
+**Evidence checkpoint:** integrated source commit `6f5e1ae77060d5751003431581180a2eed2f122c` (developer source `057b8cc5d9a56e09b9a2f6a2fb4f4577ca3967ae`). Stage 2 requirements and evidence remain historical; Round 2 decisions D01–D05 in `40_OWNER_APPROVED_PRODUCT_DECISIONS.md` are binding additions.
 
 ## Confirmed immediate requirements
 
@@ -27,3 +27,11 @@ Use one small validated installation configuration and explicit supported-mode m
 ## Owner decisions still open
 
 Accuracy/false reject/uncertain thresholds; unit identity and exactly-once reconciliation after restart; sensor location, edge/polarity/debounce/event meaning; supported mode-trigger combinations; serial outage/degraded policy and fault annunciation; retry/drop/replay semantics; reversal behavior; end-to-end latency boundary and percentile; products and approved profile values; post-pack visibility/occlusion operating envelope; any required history/reset/retention beyond current scope.
+
+## Round 2 owner-approved operational requirements
+
+- **D01:** Business inspection decisions remain independent of physical output delivery. Use unique decision IDs and correlated output requests; distinguish queue acceptance, operation completion/failure, expiry/cancellation and uncertainty. UI/reports must not call queued work completed or software operation electrically verified.
+- **D02:** Keep vision running during serial unavailability; automatically rediscover/reconnect without a new event; use bounded output queues and configurable per-installation validity deadlines; reject expired work before transmission and never replay it; expose health and failed/expired/uncertain operations; do not blindly retry possible partial actuation. Exact deadlines and electrical safe states are installation-specific.
+- **D03:** Preserve multiprocessing. Reader, inference and postprocessor failures require structured reporting, bounded detection/shutdown, explicit peer termination and joining, and reliable queue/shared-memory cleanup with consistent exit/health semantics.
+- **D04:** A full restart starts a new inspection session. Do not restore stale tracker state. A partially processed unit remains uncertain until sufficient fresh evidence; qualify duplicate/missed decisions across restart boundaries. No database or persistent tracker-state architecture is required.
+- **D05:** Operational logs and inspection CSVs default to seven-day retention and a combined 500 MB budget, cleaned at startup and periodically, excluding active files. Never auto-delete reference videos or models. User-uploaded media has a separate policy still to be defined.

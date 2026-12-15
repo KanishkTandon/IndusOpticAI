@@ -1,0 +1,20 @@
+[rs232] could not send the REJECT pulse (pin 4): /dev/serial/by-id/usb-Prolific-port0: [Errno 5] Input/output error; retrying
+[rs232] port open again: /dev/serial/by-id/usb-Prolific-port0 (/dev/ttyUSB1)
+[rs232] REJECT pulse (pin 4) sent 1.1 s late, after the adapter came back
+[rs232] adapter dropped off USB (/dev/ttyUSB0); waiting for it to come back
+[rs232] port open again: /dev/serial/by-id/usb-Prolific-port0 (/dev/ttyUSB1)
+[rs232] could not send the REJECT pulse (pin 4): /dev/serial/by-id/usb-Prolific-port0: [Errno 5] Input/output error; retrying
+[rs232] REJECT pulse (pin 4) lost: the adapter did not come back within 1 s
+[rs232] port open again: /dev/serial/by-id/usb-Prolific-port0 (/dev/ttyUSB1)
+[rs232] REJECT pulse (pin 4) was cut short: the adapter dropped off while it was on (/dev/serial/by-id/usb-Prolific-port0: [Errno 5] Input/output error); not sent again
+[rs232] port open again: /dev/serial/by-id/usb-Prolific-port0 (/dev/ttyUSB1)
+[rs232] could not send the REJECT pulse (pin 4): /dev/serial/by-id/usb-Prolific-port0: [Errno 5] Input/output error; retrying
+[rs232] REJECT pulse (pin 4) lost: the adapter did not come back within 0 s
+[rs232] port open again: /dev/serial/by-id/usb-Prolific-port0 (/dev/ttyUSB1)
+test_normal_pulse ok
+test_drop_then_back_resends ok
+test_drop_mid_run_watcher_reopens ok
+test_adapter_stays_away_pulse_lost ok
+test_drop_while_on_not_doubled ok
+test_no_late_pulses_when_retry_off ok
+all passed

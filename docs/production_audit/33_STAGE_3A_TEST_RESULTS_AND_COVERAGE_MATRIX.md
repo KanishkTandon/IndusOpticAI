@@ -32,7 +32,7 @@ Source checkpoint: `037d0e6d0fe88b3e7542e961031722e54f61276b`. Original case IDs
 | P-004 | PASS | `q_out` bound of 4 and six-slot free pool observed in controlled actual-main run; dead consumer is bounded. |
 | P-005 | PASS | Actual shared-memory path unlinks segment on tested normal and failure exits. |
 | P-006 | BASELINE_LIMITATION | Parent inference exception propagates as unhandled RuntimeError; cleanup unlinks shared memory but peer worker lives until helper interpreter shutdown and no structured unhealthy event is emitted. |
-| P-007 | PASS | SIGTERM exits in 0.047 s and resources disappear after parent exit; immediate child join is not guaranteed and is tracked under F-017. |
+| P-007 | BASELINE_LIMITATION | Round-2 actual-main probe: SIGTERM returns promptly and shared memory disappears after parent exit, but child workers remain alive immediately before parent/helper shutdown; F-017 requires explicit joins before return. |
 | P-008 | PROBE_COMPLETED | Source confirms `KEEP_BAGS=200` and splice bound. Dynamic UI history probe deferred because module import has filesystem/server/timer side effects. F-018 closed only for memory list growth. |
 | A-001 | PASS | Parser defaults match inspected CLI. |
 | A-002 | PASS | Expected-count override parses; invalid typed value rejected before runtime startup. Business range validation remains absent. |
@@ -45,12 +45,16 @@ Source checkpoint: `037d0e6d0fe88b3e7542e961031722e54f61276b`. Original case IDs
 
 | Result | Count |
 |---|---:|
-| PASS | 28 |
+| PASS | 27 |
 | DEFECT_REPRODUCED | 1 |
 | PROBE_COMPLETED | 4 |
-| BASELINE_LIMITATION | 1 |
+| BASELINE_LIMITATION | 2 |
 | DEFERRED_FUTURE | 1 |
 | BLOCKED | 1 |
 | **Total catalogue cases** | **36** |
 
 The controlled developer asset suite is nine physical bags and has no independent labeled ground-truth table. It cannot establish general classification accuracy. See `34_DEFECT_FIX_VERIFICATION_REPORT.md` and `35_STAGE_3B_ASSET_AND_REPLAY_QUALIFICATION_REPORT.md` for interpretation and limitations.
+
+## Round 2 delta
+
+Original case IDs and their history remain intact. P-007 is reclassified from PASS to BASELINE_LIMITATION based on the integrated source checkpoint `6f5e1ae77060d5751003431581180a2eed2f122c`; no other original catalogue status changed. Round-2 independent probes are additive and are recorded separately in `39_AUDIT_ROUND_2_QUALIFICATION_RESULTS.md`.

@@ -1,6 +1,6 @@
 # Open questions and information gaps
 
-These questions require owner answers, external artifacts, or later controlled validation. They are not approved requirements or presumed defects.
+These questions require owner answers, external artifacts, or later controlled validation. D01–D05 are resolved as approved requirements in `40_OWNER_APPROVED_PRODUCT_DECISIONS.md`; remaining questions concern installation-specific values or evidence, not those decisions themselves.
 
 ## Product and process
 
@@ -58,6 +58,6 @@ These questions require owner answers, external artifacts, or later controlled v
 
 32. Define service-restart behavior for an in-flight inspection unit and pending output; integrated UI resumes saved stream options but does not restore tracker or decision state (F-021).
 33. Approve pulse retry/expiry and stale FIFO policy separately for indicators/buzzer and any future reject actuator (F-012).
-34. Set result CSV/log/upload retention and disk budget for 24x7 operation (F-020).
+34. Define user-uploaded media retention separately from the approved seven-day/500 MB operational log and CSV policy (D05/F-020).
 
 No SSH, board login, camera/stream test, NPU initialization, benchmark, physical serial test, live UI request, target service inspection or deployment modification was performed. Owner-supplied board inventory remains, but effective application interpreter/runtime and deployed commit remain unknown. The PC model, pre-pack video and labeled physical-unit ground truth are absent; the recorded detection fixture supports downstream replay only.

@@ -1,0 +1,12 @@
+test_valid_unit_with_only_one_full_frame_is_ignored_instead_of_check (__main__.CountingRound2.test_valid_unit_with_only_one_full_frame_is_ignored_instead_of_check)
+Characterize a valid unit lost before min_frames evidence has accumulated. ... ok
+test_active_line_exception_is_classified_as_not_sent (__main__.OutputRound2.test_active_line_exception_is_classified_as_not_sent)
+A setter can change the line and then raise; current state handling calls that safely retryable. ... ok
+test_cut_pulse_is_reported_as_sent_and_in_aggregate_log (__main__.OutputRound2.test_cut_pulse_is_reported_as_sent_and_in_aggregate_log) ... [rs232] REJECT pulse (pin 4) was cut short: the adapter dropped off while it was on (port not found); not sent again
+ok
+test_output_queue_is_unbounded (__main__.OutputRound2.test_output_queue_is_unbounded) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 0.008s
+
+OK

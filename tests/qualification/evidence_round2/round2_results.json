@@ -1,0 +1,45 @@
+{
+  "source_checkpoint": "6f5e1ae77060d5751003431581180a2eed2f122c",
+  "developer_checkpoint": "057b8cc5d9a56e09b9a2f6a2fb4f4577ca3967ae",
+  "branch": "production-baseline-testing",
+  "runtime": {
+    "platform": "Linux x86_64",
+    "python": "3.12.13",
+    "numpy": "2.5.5",
+    "opencv": "5.1.0.95",
+    "openvino": "2026.5.1",
+    "pyserial": "3.5",
+    "node": "22.22.2",
+    "ffmpeg": "8.0.1"
+  },
+  "test_runs": [
+    {"command": "timeout 180s .venv/bin/python tests/test_counter.py", "result": "PASS", "reported_cases": 10, "seconds": 10.80, "log": "test_counter.log"},
+    {"command": "timeout 30s .venv/bin/python tests/test_lag.py", "result": "PASS", "reported_cases": 4, "seconds": 0.35, "log": "test_lag.log"},
+    {"command": "timeout 60s .venv/bin/python tests/test_rs232.py", "result": "PASS", "reported_cases": 6, "seconds": 6.82, "log": "test_rs232.log"},
+    {"command": "timeout 90s .venv/bin/python tests/qualification/test_independent.py", "result": "PASS", "reported_cases": 27, "seconds": 4.37, "log": "test_independent.log"},
+    {"command": "timeout 30s .venv/bin/python tests/qualification/test_round2.py", "result": "PASS", "reported_cases": 4, "seconds": 0.35, "log": "test_round2.log"},
+    {"command": "node --check ui/server.js", "result": "PASS", "reported_cases": 1, "seconds": "<1", "log": null}
+  ],
+  "aggregate": {"developer_checks": 20, "independent_cases": 31, "automated_catalogue_cases": 36, "previous_developer_checks": 17, "previous_independent_cases": 26},
+  "catalogue_delta": [{"id": "P-007", "previous": "PASS", "current": "BASELINE_LIMITATION", "reason": "Actual production orchestration probe found peer workers alive before parent/helper shutdown; explicit bounded join is required."}],
+  "new_probes": [
+    {"id": "R2-C-01", "result": "PASS_CHARACTERIZATION", "finding": "F-022 reproduced: plausible unit with one full-frame count vote is ignored instead of receiving CHECK."},
+    {"id": "R2-S-01", "result": "PASS_CHARACTERIZATION", "finding": "F-011 reproduced: cut pulse contributes to sent count/log."},
+    {"id": "R2-S-02", "result": "PASS_CHARACTERIZATION", "finding": "F-023 confirmed: serial request queue is unbounded (maxsize zero)."},
+    {"id": "R2-S-03", "result": "PASS_CHARACTERIZATION", "finding": "F-012 risk confirmed: setter exception after possible line change is classified as not sent and remains retryable."}
+  ],
+  "pipeline_lifecycle_evidence": "pipeline_lifecycle.json",
+  "limitations": [
+    "Initial independent harness needed audit-owned fixture updates for changed integrated serial/worker contracts; existing developer tests were unchanged.",
+    "Nine-bag recorded detection fixture is not general accuracy evidence.",
+    "No compatible PC inference model or pre-packing footage/ground truth was available; PC inference was not run.",
+    "No physical board, camera, serial adapter, production service, RKNN inference or Rockchip hardware decoding was accessed.",
+    "UI was syntax checked only; runtime import has filesystem/timer/listener side effects."
+  ],
+  "source_changes": false,
+  "dependency_changes": false,
+  "model_changes": false,
+  "developer_test_changes": false,
+  "hardware_access": false,
+  "git_integration_or_commit": false
+}

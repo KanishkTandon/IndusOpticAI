@@ -1,0 +1,105 @@
+[
+  {
+    "mode": "decoder_error",
+    "exit_code": 6,
+    "elapsed_seconds": 0.2165,
+    "child_pids": [
+      57,
+      54
+    ],
+    "child_alive_after_parent_exit": {
+      "57": false,
+      "54": false
+    },
+    "children_alive_before_helper_exit": [],
+    "shared_memory_unlinked": true,
+    "stdout": "1 frames in 0.0 s = 309.3 fps | busy per frame: reader 0.0 ms, npu 0.0 ms, post 0.0 ms\n0 bags: 0 OK pulses (pin 7), 0 reject pulses (pin 4) | 0 pulses sent on none | model fixture_16x16 | csv /home/ketan/repos/IndusOpticAI/results/rk_bags.csv\n{\"type\": \"error\", \"message\": \"the video stopped with an error after 1 frames: synthetic decoder failure\"}\nthe video stopped with an error after 1 frames: synthetic decoder failure\n{\"helper_exit\": 6, \"children_alive_before_helper_exit\": [], \"q_out_maxsize\": 4}"
+  },
+  {
+    "mode": "normal",
+    "exit_code": 0,
+    "elapsed_seconds": 0.251,
+    "child_pids": [
+      77,
+      74
+    ],
+    "child_alive_after_parent_exit": {
+      "77": false,
+      "74": false
+    },
+    "children_alive_before_helper_exit": [],
+    "shared_memory_unlinked": true,
+    "stdout": "1 frames in 0.0 s = 247.2 fps | busy per frame: reader 0.0 ms, npu 0.1 ms, post 0.0 ms\n0 bags: 0 OK pulses (pin 7), 0 reject pulses (pin 4) | 0 pulses sent on none | model fixture_16x16 | csv /home/ketan/repos/IndusOpticAI/results/rk_bags.csv\n{\"helper_exit\": 0, \"children_alive_before_helper_exit\": [], \"free_slots_initial\": 6, \"q_out_maxsize\": 4}"
+  },
+  {
+    "mode": "inference_failure",
+    "exit_code": 99,
+    "elapsed_seconds": 0.2652,
+    "child_pids": [
+      97,
+      94
+    ],
+    "child_alive_after_parent_exit": {
+      "97": false,
+      "94": false
+    },
+    "children_alive_before_helper_exit": [
+      97
+    ],
+    "shared_memory_unlinked": true,
+    "stdout": "HARNESS_EXCEPTION RuntimeError: synthetic inference failure\n{\"helper_exit\": 99, \"children_alive_before_helper_exit\": [97]}"
+  },
+  {
+    "mode": "post_failure",
+    "exit_code": 5,
+    "elapsed_seconds": 0.9561,
+    "child_pids": [
+      114,
+      112
+    ],
+    "child_alive_after_parent_exit": {
+      "114": false,
+      "112": false
+    },
+    "children_alive_before_helper_exit": [
+      112
+    ],
+    "shared_memory_unlinked": true,
+    "stdout": "{\"type\": \"error\", \"message\": \"the post process stopped unexpectedly (exit code 23)\"}\nthe post process stopped unexpectedly (exit code 23)\n{\"helper_exit\": 5, \"children_alive_before_helper_exit\": [112]}"
+  },
+  {
+    "mode": "reader_failure",
+    "exit_code": 5,
+    "elapsed_seconds": 0.9007,
+    "child_pids": [
+      131,
+      129
+    ],
+    "child_alive_after_parent_exit": {
+      "131": false,
+      "129": false
+    },
+    "children_alive_before_helper_exit": [
+      131
+    ],
+    "shared_memory_unlinked": true,
+    "stdout": "{\"type\": \"error\", \"message\": \"the reader process stopped unexpectedly (exit code 17)\"}\nthe reader process stopped unexpectedly (exit code 17)\n{\"helper_exit\": 5, \"children_alive_before_helper_exit\": [131]}"
+  },
+  {
+    "mode": "parent_termination",
+    "signal": "SIGTERM",
+    "exit_code": 0,
+    "elapsed_seconds": 0.0391,
+    "child_pids": [
+      148,
+      146
+    ],
+    "child_alive_after_parent_exit": {
+      "148": false,
+      "146": false
+    },
+    "shared_memory_unlinked": true,
+    "stdout": "{\"type\": \"stopped\"}\n{\"helper_exit\": 0, \"children_alive_before_helper_exit\": [146, 148]}",
+    "stderr": ""
+  }
+]

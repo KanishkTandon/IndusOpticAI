@@ -32,13 +32,19 @@ def fake_reader(args, shm, H, W, free_slots, q_in, info):
         slot = free_slots.get()
         q_in.put((0, slot, (H, W), time.perf_counter(), 0.0, 0))
         q_in.put(None)
-        info.put(("reader", 0.0, 1))
+        info.put(("reader", 0.0, 1, None))
         return
     if mode == "inference_failure":
         slot = free_slots.get()
         q_in.put((0, slot, (H, W), time.perf_counter(), 0.0, 0))
         q_in.put(None)
-        info.put(("reader", 0.0, 1))
+        info.put(("reader", 0.0, 1, None))
+        return
+    if mode == "decoder_error":
+        slot = free_slots.get()
+        q_in.put((0, slot, (H, W), time.perf_counter(), 0.0, 0))
+        q_in.put(None)
+        info.put(("reader", 0.0, 1, "synthetic decoder failure"))
         return
     if mode == "reader_failure":
         time.sleep(0.15)  # allow the parent to receive the FPS before this unexpected exit
@@ -52,11 +58,11 @@ def fake_reader(args, shm, H, W, free_slots, q_in, info):
 
 def fake_post(args, H, W, fps, q_out, info):
     mark("post")
-    if mode == "normal":
+    if mode in ("normal", "decoder_error"):
         Path(marker + ".qmax").write_text(str(q_out._maxsize))
         while q_out.get() is not None:
             pass
-        info.put(("post", 0.0, [], 0, {"ok": 7, "reject": 4}, 0, None))
+        info.put(("post", 0.0, (0, 0), 0, {"ok": 7, "reject": 4}, 0, None))
         return
     if mode == "post_failure":
         time.sleep(0.15)

@@ -159,14 +159,14 @@ class OutputBoundaryQualification(unittest.TestCase):
         def operation(kind):
             entered.set()
             release.wait(2)
-            return False
+            return "not sent"
 
         out = self.make_output(operation, retry_s=0.0)
         try:
             intent = out.send_result("SHORT", 24, 30)
             self.assertEqual(intent, "reject")
             self.assertTrue(entered.wait(1))
-            self.assertEqual(out.log, [])
+            self.assertEqual(len(out.log), 0)
             self.assertEqual(out.errors, 0)
         finally:
             release.set()
@@ -185,7 +185,7 @@ class OutputBoundaryQualification(unittest.TestCase):
             operations.append(kind)
             with lock:
                 active[0] -= 1
-            return True
+            return "sent"
 
         out = self.make_output(operation)
         try:
@@ -244,7 +244,7 @@ class OutputBoundaryQualification(unittest.TestCase):
                 release.wait(2)
             else:
                 second_started.set()
-            return True
+            return "sent"
 
         out = self.make_output(operation, retry_s=0.02)
         try:
@@ -276,7 +276,7 @@ class OutputBoundaryQualification(unittest.TestCase):
                     self.now += seconds
 
         clock, attempts = Clock(), []
-        out = self.make_output(lambda kind: (attempts.append(kind), False)[1], retry_s=3.0)
+        out = self.make_output(lambda kind: (attempts.append(kind), "not sent")[1], retry_s=3.0)
         try:
             with mock.patch.object(rs232, "time", clock):
                 out.pulse("reject")
@@ -298,8 +298,8 @@ class OutputBoundaryQualification(unittest.TestCase):
             attempts.append(kind)
             # Force two failures of the first request, then allow recovery.
             if len(attempts) <= 2:
-                return False
-            return True
+                return "not sent"
+            return "sent"
 
         out = self.make_output(operation, retry_s=1.0)
         try:
@@ -320,7 +320,7 @@ class OutputBoundaryQualification(unittest.TestCase):
         def operation(_kind):
             entered.set()
             release.wait(2)
-            return True
+            return "sent"
 
         out = self.make_output(operation)
         out.pulse("ok")
@@ -368,6 +368,8 @@ class PipelineLifecycleQualification(unittest.TestCase):
         p, rec, _ = self.run_harness("reader_failure")
         self.assertEqual(p.returncode, 5)
         self.assertIn("reader process stopped unexpectedly (exit code 17)", p.stdout)
+        # Current main calls terminate but returns before explicitly joining its peer.
+        self.assertTrue(rec["children_alive_before_helper_exit"])
 
     def test_normal_workers_start_process_one_frame_and_close_queues(self):
         p, rec, _ = self.run_harness("normal")
@@ -380,11 +382,19 @@ class PipelineLifecycleQualification(unittest.TestCase):
         p, rec, _ = self.run_harness("post_failure")
         self.assertEqual(p.returncode, 5)
         self.assertIn("post process stopped unexpectedly (exit code 23)", p.stdout)
+        self.assertTrue(rec["children_alive_before_helper_exit"])
+
+    def test_decoder_error_after_frames_is_not_reported_as_finished(self):
+        p, rec, _ = self.run_harness("decoder_error")
+        self.assertEqual(p.returncode, 6)
+        self.assertIn('"type": "error"', p.stdout)
+        self.assertIn("synthetic decoder failure", p.stdout)
 
     def test_parent_inference_exception_is_nonzero_and_releases_resources(self):
         p, rec, _ = self.run_harness("inference_failure")
         self.assertEqual(p.returncode, 99)  # harness reports the uncaught production exception distinctly
         self.assertIn("HARNESS_EXCEPTION RuntimeError: synthetic inference failure", p.stdout)
+        self.assertTrue(rec["children_alive_before_helper_exit"])
 
     def test_sigterm_terminates_workers_with_bounded_cleanup(self):
         with tempfile.TemporaryDirectory(prefix="indusoptic-stage3a-term-") as td:

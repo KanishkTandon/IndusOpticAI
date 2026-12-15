@@ -1,0 +1,11 @@
+sample: 9 x 30 OK
+every 2nd / 3rd frame: 9 x 30 OK
+bag hidden 0.85 s: still 9 x 30 OK
+bag split by an empty band: no extra bag, 9 x 30 OK
+two touching bags: split into 30 + 30
+close camera (bag fills the frame), 4 cases: 8 x 30 OK, no extra bag numbers
+camera moved after 3 bags (bags 0.7x, 0.85x, 1.3x the size): 9 x 30 OK
+belt speed wrong for 20 frames while each bag leaves: 9 x 30 OK
+bags never fully in view: a CHECK for each one that passed, none without a result
+20 loops of the sample (160 bags): no state left behind (4.9 s)
+all passed

@@ -101,3 +101,19 @@ This is a cumulative checklist. Stage 1 and Stage 2 static-audit records are his
 - [ ] Verify production checklist against approved acceptance criteria.
 - [ ] Confirm release artifact hashes, SBOM/licenses, install/update/rollback package and operational documentation.
 - [ ] Obtain production owner sign-off before deployment.
+
+## Audit Round 2 — independent integrated baseline (complete; not production acceptance)
+
+- [x] Verify integrated HEAD `6f5e1ae77060d5751003431581180a2eed2f122c`, developer commit `057b8cc5d9a56e09b9a2f6a2fb4f4577ca3967ae`, branch/ref state and clean initial worktree without Git integration.
+- [x] Review actual developer diffs since `037d0e6`; retain checkpoints and prior test evidence.
+- [x] Execute 20 developer scripted checks, 27 existing independent cases and four additional Round 2 characterization cases with the approved `.venv`; preserve logs and timing.
+- [x] Reconcile all 36 original catalogue IDs; P-007 is `BASELINE_LIMITATION` based on child liveness before parent return. Other historical case dispositions remain as recorded.
+- [x] Reproduce F-022 (plausible unit silently ignored) and confirm F-023 (unbounded serial queue/shutdown work); retain F-011/F-012 open and F-017 partially corrected.
+- [x] Record D01–D05 as approved requirements; distinguish static audit/test completion from functional and production acceptance.
+- [x] Assign every active finding to a primary developer work item in document 41 and the findings register; F-023 is W-02 primary with W-03 integration verification; F-015 is evidence-only under W-08 unless evidence supports a separate tracker change.
+- [x] Assign F-005 reproducibility and F-010 benchmark disposition to W-08; unsupported benchmark metrics must not be relied on if the utility is retired.
+- [ ] Developer to implement W-01 through W-08 on developer-owned branch, with itemized evidence; audit to independently verify pushed commits.
+- [ ] Complete the mandatory Step 0 developer onboarding and selectively import only manifest documents from the pinned published handoff checkpoint; do not merge the audit branch or import independent tests.
+- [ ] Obtain approved upload retention, fresh-evidence threshold, sensor semantics, per-installation output validity values and accuracy/latency criteria.
+- [ ] Complete Stage 3B labeled video/model qualification and Stage 3C physical RK3566, NPU, media, electrical, performance and 24x7 qualification.
+- [ ] Do not treat this Round 2 audit or passing software tests as release acceptance.
