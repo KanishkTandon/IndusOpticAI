@@ -42,6 +42,16 @@ single frames often flicker by one packet (a half-hidden packet scored just unde
 weak box on the overlap of two packets); without it about 5% of full bags were flagged CHECK on a
 re-compressed RTSP stream. All limits are in `CountConfig` in `packet_counter/counter.py`.
 
+**Camera distance.** Only frames in which the whole bag is in view are counted, so leave belt above and
+below a bag: ideally the bag takes about two thirds of the frame height. If the camera is so close that a bag
+nearly fills the frame (a phone video tested on 15 Dec 2026: 92% of the height), each bag is fully in view
+for only 0.15 to 0.3 s and the vote has few frames, so more bags come out CHECK. The counter also guards
+against what goes wrong at that distance: a bag still coming in (touching the edge it enters from) is not
+decided, and what it counted before is dropped, because the packets cut by the edge are not detected and
+the visible part can look like a complete bag (that phone video's 7th bag of 30 was rejected as 12); once
+the normal bag height is known, a part shorter than 80% of it never counts as a whole bag; and the end of
+one bag is not joined to the start of the next.
+
 ### RS232 lights
 
 A USB-RS232 adapter (Prolific PL2303) drives the lights through its control lines:
@@ -52,8 +62,13 @@ A USB-RS232 adapter (Prolific PL2303) drives the lights through its control line
 | DTR | 4 | reject: SHORT / OVER / CHECK (red) | 1200 ms |
 | GND | 5 | ground | |
 
-Pulses are at least 200 ms apart. If the adapter drops off the USB bus, the pulse is logged and the
-port is reopened before the next one. Test the wiring with `./py.sh rk_count.py --rs232-test`.
+Pulses are at least 200 ms apart. The USB adapter can drop off USB for a moment (electrical
+interference) and come back as another `/dev/ttyUSBn`. A watcher checks the port every 0.5 s, closes it when
+the adapter is gone and reopens it as soon as it is back; a pulse that failed is sent again if the adapter
+is back within 3 s (`--pulse-retry-s`), otherwise it is counted as lost. The port is opened at baud rate 0:
+at a real baud rate Linux switches DTR and RTS on for a moment on every open, which flashed both lamps each
+time the adapter reconnected (`--serial-baud 9600` restores the old behaviour). The run log's health line
+counts adapter drops, pulses re-sent and pulses lost. Test the wiring with `./py.sh rk_count.py --rs232-test`.
 
 ## Web UI
 
@@ -61,8 +76,14 @@ port is reopened before the next one. Test the wiring with `./py.sh rk_count.py 
 
 - **Sources:** upload a video, pick an uploaded video, an RTSP/HTTP stream link, or the sample video
 - **Options:** packets per bag, play files at real speed, RS232 lights on/off
-- **Live view:** annotated video (MJPEG), totals, a table of every bag, the run log, CSV download
+- **Live view:** annotated video (MJPEG), totals, the newest 200 bags (all of them are in the CSV), the log,
+  CSV and run-log download, and how far a stream is behind real time when it lags
 - Stream passwords are masked in the page.
+- **Streams keep running by themselves.** When a stream drops, stops sending frames for 30 s or falls more
+  than 5 s behind, the counter is started again (2, 4, 8 ... 30 s apart, for as long as it takes), adding to
+  the same CSV with continuing bag numbers. A stream run that was active when the board lost power or
+  rebooted starts again when the service comes back. Stop in the page ends it for good.
+- **The annotated video is only drawn while someone watches** (a page open in a visible tab), which saves CPU.
 
 It starts `rk_count.py --events --view-fd 3` and relays its output to the browser:
 
@@ -75,8 +96,18 @@ It starts `rk_count.py --events --view-fd 3` and relays its output to the browse
 | `GET /api/events` | live events (server-sent events) |
 | `GET /stream.mjpg` | annotated video |
 | `GET /api/csv` | the current run's CSV |
+| `GET /api/log` | the current run's log |
 
-Each run writes `results/run_<UTC date>_<time>.csv` on the board.
+Each run writes `results/run_<UTC date>_<time>.csv` (one row per bag, written to disk at once) and
+`results/run_<UTC date>_<time>.log` on the board. The log has every message with the time, each reject,
+each reconnect, and a health line every minute:
+
+```
+2026-12-15 09:13:08 health: fps 25.5 (min 0.9) | lag max 0.60 s | frames skipped 285 | bags 9 (OK 9, reject 0) |
+  pulses lost 0 | pulses re-sent 0 | adapter drops 0 | serial reopens 0 | fragments ignored 0 | restarts 1 | SoC 84.4 C | load 7.07 | free mem 3392 MB | server rss 50 MB
+```
+
+The run that should resume after a restart is kept in `state/last_run.json`.
 
 ## Running on the board
 
@@ -92,7 +123,13 @@ Board: Ubuntu 24.04 aarch64, Python 3.12 with the packages in `requirements-boar
 ```
 
 Main options: `--expected 30`, `--conf 0.45`, `--serial auto|none|/dev/ttyUSB0`, `--ok-pin 7`,
-`--reject-pin 4`, `--ok-ms 100`, `--reject-ms 1200`, `--gap-ms 200`, `--csv <file>`, `--realtime`.
+`--reject-pin 4`, `--ok-ms 100`, `--reject-ms 1200`, `--gap-ms 200`, `--csv <file>`, `--realtime`,
+`--max-lag 5` (streams: exit code 4 when this many seconds behind), `--append` and `--first-bag-id N`
+(used by the UI when it reconnects). Exit code 5 means the reader or post process died; the run ends at once
+instead of hanging. `kill -QUIT <pid>` prints where every thread of a running counter is (for hangs).
+
+A live source that falls more than 1 s behind real time skips every other frame until it has caught up
+(bags move about 7 px per frame, so counting is not affected; tested with every 2nd and 3rd frame).
 
 The UI as a service that starts on boot and restarts if it stops:
 
@@ -172,6 +209,7 @@ for a Windows PC with OpenVINO on the CPU (`requirements-pc.txt`). Same counting
 
 ```
 rk_count.py           the board app (reader / NPU / post processes, RS232, CSV, UI events)
+tests/                test_counter.py: counter tests on recorded detections (no board needed)
 packet_counter/       counter.py (grouping, tracking, voting), rk_yolox.py (NPU model + decoding),
                       rs232.py (light pulses), detector.py (OpenVINO / PyTorch, PC version)
 ui/                   server.js + public/index.html (web UI)
@@ -193,7 +231,68 @@ count_packets.py, benchmark.py, speed_test.py    PC version and benchmarks
 
 ## Known issues
 
-- **USB-RS232 adapter drops** ("disabled by hub (EMI?)" in `dmesg`) about every 6 minutes near the
-  lamps. A pulse can be lost when it happens. Use a shielded cable, a ferrite on the USB lead, flyback
-  diodes on the relay coils, and a separate supply for the lamps.
-- **A stream that stops ends the run.** There is no automatic reconnect: start a new run from the UI.
+- **USB-RS232 adapter drops** ("disabled by hub (EMI?)" in `dmesg`), every 1 to 6 minutes near the
+  lamps. The software now re-sends the pulse and no longer flashes the lamps on reconnect, but a pulse is
+  late by about a second, or lost if the adapter stays away for more than 3 s. The cause is electrical: use
+  flyback diodes on the relay coils, a separate supply for the lamps, a USB isolator, a ferrite and a
+  shielded cable, or drive the lamps from the board's GPIO through an opto-isolated relay module.
+- **Heat:** the SoC runs at 72 to 78 C while counting (passive cooling starts at 75 C, 85 C is the next
+  limit). Fit a heatsink and fan in the cabinet.
+
+## Hardware video decoding
+
+Files and RTSP streams (H.264 / H.265) are decoded by the RK3566's video decoder, which also scales each frame
+to the model's input size and converts it to BGR in hardware (`gst-launch-1.0 ... mppvideodec width=234
+height=416 format=BGR ! fdsink`). The counter reads the small frames from a pipe. `--decoder auto` (the
+default) uses it when installed and falls back to software decoding (PyAV) when it is not, or when the
+hardware path cannot start; the log says which one is used (`video decoder: hardware (Rockchip VPU) ...`).
+
+Measured on the sample video at real speed, with the live run going at the same time:
+
+| | hardware | software |
+|---|---|---|
+| reading video (reader + decoder) | 37% of one core | 143% |
+| all counter processes | 82% | 187% |
+| speed | 30.4 fps | 25.0 fps (could not keep up) |
+| result | 9 bags of 30, OK | 9 bags of 30, OK |
+
+The decoder needs three packages that are not in Ubuntu, from the Rockchip multimedia PPA
+(`ppa.launchpadcontent.net/jjriek/rockchip-multimedia`, Ubuntu 24.04 arm64). They have no install scripts,
+only libraries; installed on the board with `dpkg -i` from `/root/rkdebs/`:
+
+| Package | SHA-256 (first 16) |
+|---|---|
+| `librockchip-mpp1_1.5.0-1+git20240717.5275a9a6~noble_arm64.deb` | `a181662531fe9dae` |
+| `librga2_2.2.0-1+git20231208.a9fc19e6~noble1_arm64.deb` | `9fc09be42c98be3c` |
+| `gstreamer1.0-rockchip1_1.14-4+git240423.4d8322c+noble_arm64.deb` | `cf7953e8eb3159cd` |
+
+GStreamer itself (base, good and bad plugins) was already on the board.
+
+## Tests
+
+```sh
+python tests/test_counter.py
+python tests/test_lag.py
+python tests/test_rs232.py   # needs pyserial; simulated adapter that drops off USB
+```
+
+Replays the detections the board recorded for the sample video (`tests/data/sample_boxes.npz`) through the
+counter: 9 bags of 30; the same with every 2nd and 3rd frame; a bag hidden for 0.85 s (was counted twice);
+an arm hiding one row of a bag (was a false reject plus an extra bag); two bags touching; a simulated close
+camera where a bag nearly fills the frame (4 cases; every bag used to be decided from a partly entered view,
+6 to 21 packets); and 20 loops of the video with no per-bag data left behind (memory used to grow with every bag).
+`test_lag.py` checks that a burst at connect, a constant delay or network jitter does not look like lag,
+while a real backlog does.
+
+## Board settings (15 Dec 2026)
+
+Changed on the board for reliability; backups in `/root/sysbackup_2026-12-15/`:
+
+- `/etc/logrotate.conf`, `/etc/logrotate.d/wtmp`, `/etc/systemd/journald.conf` restored (a power cut had
+  filled them with zero bytes; logrotate failed every day)
+- root filesystem: ordered journaling (was writeback, which is what let a power cut zero those files),
+  remount read-only on errors, a full check every 20 boots; `commit=5` in `/etc/fstab` (was 120 s)
+- `fsckfix` in `/boot/armbianEnv.txt`: the boot-time check repairs by itself instead of stopping at a
+  rescue prompt
+- disabled: `bluetooth`, `wpa_supplicant` (masked; the board is wired), `kickpi-led-clock`, and
+  `kickpi-monitor` (it starts a 4-hour stress test when a USB stick named `kickpi_test` is plugged in)

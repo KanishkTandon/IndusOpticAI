@@ -26,6 +26,8 @@
   .pill.running, .pill.starting { background: #e5edff; color: var(--accent); }
   .pill.finished { background: var(--ok-bg); color: var(--ok); }
   .pill.error { background: var(--bad-bg); color: var(--bad); }
+  .pill.reconnecting { background: #fff4e0; color: var(--warn); }
+  .msg.warn { color: var(--warn); }
   header .src { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   main { display: grid; grid-template-columns: minmax(280px, 460px) minmax(320px, 1fr); gap: 16px; padding: 16px 20px; align-items: start; }
   @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
@@ -100,7 +102,7 @@
       <img id="video" alt="Live video with counted packets" hidden>
       <div id="empty" class="empty">Choose a video or stream and press Start</div>
     </div>
-    <div class="vstats"><span id="fps">– fps</span><span id="visible">– packets in view</span><span id="frame">frame –</span></div>
+    <div class="vstats"><span id="fps">– fps</span><span id="visible">– packets in view</span><span id="lag"></span><span id="frame">frame –</span></div>
   </section>
 
   <div class="stack">
@@ -157,10 +159,10 @@
     </section>
 
     <section class="card">
-      <div class="head"><h2>Bags</h2><a id="csv" href="/api/csv" hidden>Download CSV</a></div>
+      <div class="head"><h2>Bags <span class="hint" id="bagNote"></span></h2><span><a id="runlog" href="/api/log" hidden>Run log</a> &nbsp; <a id="csv" href="/api/csv" hidden>Download CSV</a></span></div>
       <div class="tablewrap">
         <table>
-          <thead><tr><th>Bag</th><th>Time</th><th>Packets</th><th>Result</th><th>Frames</th><th>Signal</th></tr></thead>
+          <thead><tr><th>Bag</th><th>Clock</th><th>Packets</th><th>Result</th><th>Frames</th><th>Signal</th></tr></thead>
           <tbody id="bags"></tbody>
         </table>
       </div>
@@ -175,7 +177,9 @@
 <script>
 const $ = (id) => document.getElementById(id);
 let tab = 'upload', selectedFile = null, uploadedFile = null, state = { status: 'idle' }, signalTimer = null;
-const STATUS_TEXT = { idle: 'Idle', starting: 'Starting…', running: 'Running', finished: 'Finished', stopped: 'Stopped', error: 'Error' };
+const STATUS_TEXT = { idle: 'Idle', starting: 'Starting…', running: 'Running', finished: 'Finished', stopped: 'Stopped', error: 'Error', reconnecting: 'Reconnecting…' };
+const MAX_ROWS = 200; // the table shows the newest bags; the CSV has all of them
+let totals = { bags: 0, ok: 0, reject: 0 };
 
 // ---------- tabs
 document.querySelectorAll('.tabs button').forEach((b) => b.onclick = () => {
@@ -254,18 +258,34 @@ $('start').onclick = async () => {
 
 $('stop').onclick = async () => { $('stop').disabled = true; await fetch('/api/stop', { method: 'POST' }); };
 
-function reloadVideo() { $('video').src = '/stream.mjpg?t=' + Date.now(); }
+// The video is only fetched while this tab is visible: the counter draws it only while someone watches.
+function reloadVideo() { if (!document.hidden) $('video').src = '/stream.mjpg?t=' + Date.now(); }
 $('video').onload = () => { $('video').hidden = false; $('empty').style.display = 'none'; };
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) $('video').removeAttribute('src');
+  else if (state.status && state.status !== 'idle') reloadVideo();
+});
 
 // ---------- results
-function resetResults() { $('bags').innerHTML = ''; ['nBags', 'nOk', 'nBad'].forEach((id) => $(id).textContent = '0'); setSignal(null); }
+function resetResults(t) {
+  $('bags').innerHTML = '';
+  totals = { bags: 0, ok: 0, reject: 0, ...(t || {}) };
+  showTotals();
+  setSignal(null);
+}
+
+function showTotals() {
+  $('nBags').textContent = totals.bags; $('nOk').textContent = totals.ok; $('nBad').textContent = totals.reject;
+  $('bagNote').textContent = totals.bags > MAX_ROWS ? `· newest ${MAX_ROWS}` : '';
+}
 
 function isOk(b) { return b.pulse === 'ok'; }
 
 function addBag(b, fresh) {
   const tr = document.createElement('tr');
   if (fresh) tr.className = 'row-new';
-  const cells = [b.bag_id, fmtTime(b.time_s), b.packet_count, null, b.frames_counted,
+  const clock = b.datetime ? b.datetime.slice(11) : fmtTime(b.time_s);
+  const cells = [b.bag_id, clock, b.packet_count, null, b.frames_counted,
                  isOk(b) ? 'Green' : 'Red'];
   cells.forEach((c, i) => {
     const td = document.createElement('td');
@@ -273,10 +293,14 @@ function addBag(b, fresh) {
     else td.textContent = c;
     tr.append(td);
   });
-  $('bags').prepend(tr);
-  $('nBags').textContent = +$('nBags').textContent + 1;
-  const k = isOk(b) ? 'nOk' : 'nBad'; $(k).textContent = +$(k).textContent + 1;
-  if (fresh) setSignal(b);
+  const body = $('bags');
+  body.prepend(tr);
+  while (body.rows.length > MAX_ROWS) body.deleteRow(-1);
+  if (fresh) {
+    totals.bags++; totals[isOk(b) ? 'ok' : 'reject']++;
+    showTotals();
+    setSignal(b);
+  }
 }
 
 function setSignal(b) {
@@ -296,12 +320,15 @@ function applyState(st) {
   $('pill').className = 'pill ' + status;
   $('pill').textContent = STATUS_TEXT[status] || status;
   $('srcLabel').textContent = st.label ? '· ' + st.label : '';
-  const active = status === 'running' || status === 'starting';
+  const active = status === 'running' || status === 'starting' || status === 'reconnecting';
   $('start').disabled = active;
   $('stop').disabled = !active;
   $('csv').hidden = !st.csv;
-  if (status === 'error' && st.error) $('msg').textContent = st.error;
-  if (status === 'finished' && st.summary) $('msg').textContent = '';
+  $('runlog').hidden = !st.logFile;
+  $('msg').className = 'msg' + (status === 'reconnecting' ? ' warn' : '');
+  if ((status === 'error' || status === 'reconnecting') && st.error) $('msg').textContent = st.error;
+  if (status === 'running' || (status === 'finished' && st.summary)) $('msg').textContent = '';
+  if (status !== 'running') $('lag').textContent = '';
 }
 
 // ---------- live events
@@ -311,13 +338,15 @@ function connect() {
     const st = JSON.parse(e.data);
     const firstLoad = state.startedAt !== st.startedAt;
     applyState(st);
-    if (firstLoad && st.bags) { resetResults(); st.bags.forEach((b) => addBag(b, false)); if (st.status !== 'idle') reloadVideo(); }
+    if (firstLoad && st.bags) { resetResults(st.totals); st.bags.forEach((b) => addBag(b, false)); if (st.status !== 'idle') reloadVideo(); }
+    if (!firstLoad && st.status === 'running' && !$('video').getAttribute('src')) reloadVideo();
   });
   es.addEventListener('stats', (e) => {
     const s = JSON.parse(e.data);
     $('fps').textContent = s.fps + ' fps';
     $('visible').textContent = s.packets_visible + ' packets in view';
     $('frame').textContent = 'frame ' + s.frame;
+    $('lag').textContent = s.lag_s >= 0.3 ? `${s.lag_s.toFixed(1)} s behind` : '';
   });
   es.addEventListener('bag', (e) => addBag(JSON.parse(e.data), true));
   es.addEventListener('log', (e) => {

@@ -1,8 +1,9 @@
 """Bag result pulses on the USB-RS232 adapter's modem-control lines, with pyserial.
 
-The port is opened exactly as in usb_io_test.py, the I/O test that was verified on the line:
-9600 baud, no flow control (rtscts / dsrdtr / xonxoff all off), and DTR / RTS requested False *before*
-the port is opened, so the outputs never start switched on.
+The port is opened as in usb_io_test.py, the I/O test that was verified on the line: no flow control
+(rtscts / dsrdtr / xonxoff all off), and DTR / RTS requested False *before* the port is opened. The baud rate
+is 0 (B0; no data is ever sent): Linux switches DTR and RTS on for a moment when it opens a port set to a real
+baud rate, which flashed both lamps every time the adapter reconnected. With B0 saved for the port it does not.
 
   DO1 = pin 4 (DTR) output: reject (red: CHECK / SHORT / OVER), default 500 ms pulse
   DO2 = pin 7 (RTS) output: OK (green), default 100 ms pulse
@@ -10,13 +11,18 @@ the port is opened, so the outputs never start switched on.
 
 Between pulses both outputs rest in their idle state (normally False). A pin listed in invert_pins rests
 True and is switched False for a pulse, for receivers wired the other way round.
-Pulses are sent from their own thread, so they never hold up the video pipeline. If the adapter is
-unplugged, a pulse that cannot be sent is logged and the port is reopened before the next one.
+Pulses are sent from their own thread, so they never hold up the video pipeline.
+
+The USB adapter can drop off USB for a second (electrical interference) and come back, often under another
+/dev/ttyUSBn. A watcher thread checks the port every 0.5 s, closes it when the adapter is gone and reopens it
+as soon as it is back. A pulse that fails is sent again once the port is back, if that is within `retry_s`
+of when it was due; otherwise it is counted as lost (`errors`). `drops`, `late` and `reopens` count the rest.
 device="auto" picks the first USB serial port.
 """
 from __future__ import annotations
 
 import glob
+import os
 import queue
 import sys
 import threading
@@ -26,7 +32,7 @@ import serial  # pyserial
 
 OUTPUTS = {4: "dtr", 7: "rts"}            # pin -> pyserial attribute
 INPUTS = {1: ("DI1", "cd"), 6: ("DI2", "dsr")}
-BAUD_RATE = 9600
+BAUD_RATE = 0  # B0: no DTR/RTS flash when the port is opened (no data is sent, only the two lines)
 
 
 def find_port() -> str | None:
@@ -36,13 +42,13 @@ def find_port() -> str | None:
 
 class PulseOutput:
     def __init__(self, device="auto", ok_pin=7, reject_pin=4, ok_ms=100, reject_ms=500, gap_ms=100,
-                 dry_run=False, invert_pins=()):
+                 dry_run=False, invert_pins=(), retry_s=3.0, baud=BAUD_RATE):
         for p in (ok_pin, reject_pin, *invert_pins):
             if p not in OUTPUTS:
                 raise ValueError(f"pin {p} is not an output; the outputs are pins 4 (DTR) and 7 (RTS)")
         if ok_pin == reject_pin:
             raise ValueError("OK and reject need different pins")
-        self.device, self.gap_s, self.dry_run = device, gap_ms / 1000, dry_run
+        self.device, self.gap_s, self.dry_run, self.retry_s, self.baud = device, gap_ms / 1000, dry_run, retry_s, baud
         self.pins = {"ok": ok_pin, "reject": reject_pin}
         self.pulse_s = {"ok": ok_ms / 1000, "reject": reject_ms / 1000}
         self.idle_state = {p: p in invert_pins for p in OUTPUTS}  # unused output rests False
@@ -50,6 +56,10 @@ class PulseOutput:
         self.port = None
         self.lock = threading.Lock()
         self.errors, self.last_error = 0, "port not found"
+        self.reopens, self._opened = 0, False  # reopens = the adapter came back after dropping off USB
+        self.drops, self.late = 0, 0            # adapter gone (seen by the watcher); pulses sent again after a drop
+        self.dev = None                          # the /dev/ttyUSBn the open port really is
+        self.stopping = threading.Event()
         if not dry_run and not self._open():
             self._warn(f"RS232 port {device} not available ({self.last_error}); counting continues, "
                        "pulses resume when it is plugged in")
@@ -57,6 +67,8 @@ class PulseOutput:
         self.log: list[tuple[float, str, int]] = []  # (time, kind, pin) of every pulse sent
         self.worker = threading.Thread(target=self._run, daemon=True)
         self.worker.start()
+        if not dry_run:
+            threading.Thread(target=self._watch, daemon=True).start()
 
     @staticmethod
     def _warn(msg):
@@ -68,7 +80,7 @@ class PulseOutput:
         if not port:
             self.last_error = "port not found"
             return False
-        s = serial.Serial(port=None, baudrate=BAUD_RATE, timeout=0, rtscts=False, dsrdtr=False, xonxoff=False)
+        s = serial.Serial(port=None, baudrate=self.baud, timeout=0, rtscts=False, dsrdtr=False, xonxoff=False)
         s.dtr, s.rts = self.idle_state[4], self.idle_state[7]  # requested before opening
         s.port = port
         try:
@@ -76,7 +88,11 @@ class PulseOutput:
         except (serial.SerialException, OSError) as e:
             self.last_error = f"cannot open {port}: {e}"
             return False
-        self.ser, self.port = s, port
+        self.ser, self.port, self.dev = s, port, os.path.realpath(port)
+        if self._opened:
+            self.reopens += 1
+            self._warn(f"port open again: {port} ({self.dev})")
+        self._opened = True
         return True
 
     def _close(self):
@@ -86,6 +102,30 @@ class PulseOutput:
             except (serial.SerialException, OSError):
                 pass
         self.ser = None
+
+    def _gone(self) -> bool:
+        """Has the adapter behind the open port dropped off (or come back as another device)?"""
+        try:
+            if os.path.realpath(self.port) != self.dev or not os.path.exists(self.dev):
+                return True
+            with self.lock:
+                self.ser.dsr  # asks the driver; fails once the device is gone
+            return False
+        except (serial.SerialException, OSError, TypeError, AttributeError):
+            return True
+
+    def _watch(self):
+        """Close the port as soon as the adapter drops off, reopen it as soon as it is back."""
+        while not self.stopping.wait(0.5):
+            if self.ser is not None and self._gone():
+                self.drops += 1
+                self._warn(f"adapter dropped off USB ({self.dev}); waiting for it to come back")
+                with self.lock:
+                    self._close()
+            if self.ser is None:
+                with self.lock:
+                    if self.ser is None:
+                        self._open()
 
     def _set(self, pin: int, state: bool):
         setattr(self.ser, OUTPUTS[pin], state)
@@ -112,8 +152,9 @@ class PulseOutput:
         if self.dry_run:
             time.sleep(length)
             return True
-        if self.ser is None and not self._open():
-            return False
+        with self.lock:
+            if self.ser is None and not self._open():
+                return False
         active = not self.idle_state[pin]
         try:
             with self.lock:
@@ -122,24 +163,38 @@ class PulseOutput:
             with self.lock:
                 self._set(pin, not active)
             return True
-        except (serial.SerialException, OSError) as e:  # adapter unplugged: reopen before the next pulse
+        except (serial.SerialException, OSError, AttributeError) as e:  # adapter gone (AttributeError: closed meanwhile)
             self.last_error = f"{self.port}: {e}"
-            self._close()
+            with self.lock:
+                self._close()
             return False
 
     def _run(self):
-        while (kind := self.q.get()) is not None:
-            pin = self.pins[kind]
-            if self._send(kind):
-                self.log.append((time.time(), kind, pin))
-            else:
-                self.errors += 1
-                self._warn(f"could not send the {kind.upper()} pulse (pin {pin}): {self.last_error}")
+        while (item := self.q.get()) is not None:
+            kind, due = item
+            pin, tries = self.pins[kind], 0
+            while True:
+                if self._send(kind):
+                    self.log.append((time.time(), kind, pin))
+                    if tries:
+                        self.late += 1
+                        self._warn(f"{kind.upper()} pulse (pin {pin}) sent {time.monotonic() - due:.1f} s late, "
+                                   f"after the adapter came back")
+                    break
+                tries += 1
+                if tries == 1:
+                    self._warn(f"could not send the {kind.upper()} pulse (pin {pin}): {self.last_error}; retrying")
+                if time.monotonic() - due > self.retry_s:
+                    self.errors += 1
+                    self._warn(f"{kind.upper()} pulse (pin {pin}) lost: the adapter did not come back within "
+                               f"{self.retry_s:.0f} s")
+                    break
+                time.sleep(0.2)
             time.sleep(self.gap_s)
 
     def pulse(self, kind: str):
         """Queue a pulse: kind 'ok' or 'reject'."""
-        self.q.put(kind)
+        self.q.put((kind, time.monotonic()))
 
     def send_result(self, status: str, count: int, expected: int) -> str:
         kind = "ok" if status == "OK" and count == expected else "reject"
@@ -148,6 +203,7 @@ class PulseOutput:
 
     def close(self, wait=True):
         """Stop the pulse thread and close the port with both outputs back in their idle state."""
+        self.stopping.set()
         self.q.put(None)
         if wait:
             self.worker.join()

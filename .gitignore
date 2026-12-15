@@ -15,6 +15,7 @@ models/
 sample/
 uploads/
 results/
+state/
 training/dataset/
 training/yolox_data*/
 training/labels/
