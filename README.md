@@ -9,7 +9,8 @@ browser UI for choosing the video source and watching the results live.
 Everything is licensed for commercial use: YOLOX (Megvii, Apache-2.0), RKNN runtime, OpenCV, PyAV,
 NumPy, Node.js. No Ultralytics / AGPL code.
 
-> The production model is included (`models/rknn/`). Other models, videos and training data are not.
+> Included: the production model (`models/rknn/`) and the input video (`sample/sample_h264.mp4`, 48 s, 9 bags of 30).
+> Other models, videos and training data are not.
 
 ## How it works
 
