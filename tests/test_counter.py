@@ -151,6 +151,71 @@ def test_close_camera():
         assert [r["bag_id"] for r in rows] == list(range(1, 9)), (kw, [r["bag_id"] for r in rows])
 
 
+def moved_camera_frames(s=0.7, scale_after=3, n_bags=9, frame_h=900, v=4.0, gap=120, keep=0.6):
+    """Bags of 3 x 10 packets moving down; from bag `scale_after` on they are `s` times the size (the camera was
+    moved further away or closer)."""
+    sizes = [1.0 if k < scale_after else s for k in range(n_bags)]
+    bag_h = [(9 * 43 + 40) * z for z in sizes]
+    starts = np.cumsum([0] + [h + gap for h in bag_h[:-1]])
+    frames = []
+    for fi in range(int((starts[-1] + bag_h[-1] + frame_h) / v)):
+        boxes = []
+        for k, z in enumerate(sizes):
+            for r in range(10):
+                y1 = fi * v - bag_h[k] - starts[k] + r * 43 * z
+                a, b = max(y1, 0), min(y1 + 40 * z, frame_h)
+                if b - a >= keep * 40 * z:
+                    boxes += [(x * z, a, (x + 70) * z, b) for x in (20, 95, 170)]
+        frames.append(np.array(boxes, np.float32).reshape(-1, 4))
+    return frames, frame_h
+
+
+def replay(frames, h, fps=60, cfg=None):
+    c = BagCounter(cfg or CountConfig(), fps=fps)
+    rows = []
+    for i, b in enumerate(frames):
+        c.update(i, b, h)
+        rows += c.finished(i)
+    return rows + c.finished(len(frames) - 1, flush=True)
+
+
+def test_camera_moved():
+    """The normal bag height is learned from the first bags; if the camera is then moved, bags must still be
+    counted (with the height rule applied everywhere, bags 30% smaller were never 'fully visible' and passed
+    with no result at all)."""
+    for s in (0.7, 0.85, 1.3):
+        rows = replay(*moved_camera_frames(s=s))
+        assert summary(rows) == [(30, "OK")] * 9, (s, summary(rows))
+        assert [r["bag_id"] for r in rows] == list(range(1, 10))
+
+
+def test_belt_direction_glitch(ref):
+    """A wrong belt speed for a moment (a mismatched track) must not make a leaving bag look like an arriving one:
+    its counts would be dropped and it would pass with no result."""
+    for k in range(len(ref)):
+        end = ref[k]["decided_frame"]
+        c = BagCounter(CountConfig(), fps=FPS)
+        upd = c.tracker.update
+
+        def update(boxes, fi, upd=upd, t=c.tracker, end=end):
+            ids = upd(boxes, fi)
+            if end - 20 <= fi <= end:
+                t.v[1] = -3.0  # the belt seems to run backwards for 20 frames while the bag leaves
+            return ids
+        c.tracker.update = update
+        rows, _ = run(counter=c)
+        assert summary(rows) == [(30, "OK")] * 9, (k, summary(rows))
+
+
+def test_never_fully_seen():
+    """A bag that is never fully in view (here: the edge margin is bigger than the frame allows) still gets a
+    result, CHECK, when it has gone, so it can never pass without one. (The 9th bag is still in view when the
+    video ends; a bag still in view when counting stops gets no result, so Stop never flashes the red lamp.)"""
+    rows, _ = run(counter=BagCounter(CountConfig(edge=400), fps=FPS))
+    assert len(rows) == 8 and all(r["status"] == "CHECK" and r.get("unseen") for r in rows), summary(rows)
+    assert [r["bag_id"] for r in rows] == list(range(1, 9))
+
+
 if __name__ == "__main__":
     ref = test_sample()
     print("sample: 9 x 30 OK")
@@ -159,5 +224,8 @@ if __name__ == "__main__":
     test_bag_split_by_arm(ref); print("bag split by an empty band: no extra bag, 9 x 30 OK")
     test_two_bags_touching(); print("two touching bags: split into 30 + 30")
     test_close_camera(); print("close camera (bag fills the frame), 4 cases: 8 x 30 OK, no extra bag numbers")
+    test_camera_moved(); print("camera moved after 3 bags (bags 0.7x, 0.85x, 1.3x the size): 9 x 30 OK")
+    test_belt_direction_glitch(ref); print("belt speed wrong for 20 frames while each bag leaves: 9 x 30 OK")
+    test_never_fully_seen(); print("bags never fully in view: a CHECK for each one that passed, none without a result")
     dt = test_memory_constant(); print(f"20 loops of the sample (160 bags): no state left behind ({dt:.1f} s)")
     print("all passed")

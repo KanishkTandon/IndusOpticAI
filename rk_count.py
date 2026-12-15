@@ -42,6 +42,23 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 DEFAULT_MODEL = HERE / "models" / "rknn" / "packet_yolox_nano_416x256_one_int8_mmse_rk3566.rknn"
 N_SLOTS = 6  # input buffers in shared memory
+SHM_PREFIX = "pktcnt_"  # shared memory name: pktcnt_<pid of the main process>
+
+
+def remove_stale_shm():
+    """Shared memory of runs that were killed outright (SIGKILL) is never released (it would stay in RAM until a
+    reboot): remove the segments whose process no longer exists."""
+    import glob
+    for f in glob.glob(f"/dev/shm/{SHM_PREFIX}*"):
+        try:
+            os.kill(int(f.rsplit("_", 1)[1]), 0)
+        except ProcessLookupError:
+            try:
+                os.unlink(f)
+            except OSError:
+                pass
+        except (ValueError, OSError):
+            pass
 
 
 def open_source(src: str):
@@ -148,8 +165,11 @@ def mpp_frames(src: str, H: int, W: int):
     rfd, wfd = os.pipe()
     cmd = ["gst-launch-1.0", "-q", *head, "!", "mppvideodec", f"width={nw}", f"height={nh}", "format=BGR",
            *tail, "!", "fdsink", f"fd={wfd}", "sync=false"]
-    parent = os.getpid()
-    proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, pass_fds=(wfd,), preexec_fn=lambda: die_with_parent(parent))
+    # end with this process (setpriv sets the parent-death signal; a preexec_fn is not safe once threads run here)
+    import shutil
+    if shutil.which("setpriv"):
+        cmd = ["setpriv", "--pdeathsig", "KILL", "--", *cmd]
+    proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, pass_fds=(wfd,))
     os.close(wfd)
     try:
         fcntl.fcntl(rfd, 1031, 1 << 20)  # F_SETPIPE_SZ: 1 MB pipe, fewer wake-ups per frame
@@ -168,8 +188,11 @@ def mpp_frames(src: str, H: int, W: int):
                 while got < size:
                     k = pipe.readinto(mv[got:])
                     if not k:
+                        rc = proc.wait()
                         if n == 0:
-                            raise RuntimeError(f"the hardware decoder gave no frames (gst-launch exit {proc.wait()})")
+                            raise RuntimeError(f"the hardware decoder gave no frames (gst-launch exit {rc})")
+                        if rc != 0:  # crashed or lost the stream part way: not the end of the video
+                            raise RuntimeError(f"the hardware decoder stopped after {n} frames (gst-launch exit {rc})")
                         return
                     got += k
                 n += 1
@@ -253,7 +276,12 @@ def reader_proc_pyav(args, shm, H, W, free_slots, q_in, info):
     live = "://" in args.source or args.source.startswith("/dev/video")
     pace = args.realtime and not live
     lag_of, catching_up, skipped, lag = LagMeter(), False, 0, 0.0
-    i, busy, t_start, behind_since = 0, 0.0, time.perf_counter(), None
+    i, busy, t_start, behind_since, error = 0, 0.0, time.perf_counter(), None, None
+    # The hardware decoder gives no time stamps, so lag cannot be measured. Instead the reader never waits for
+    # counting on a live source: a frame with no free buffer within one frame time is dropped (and counted in
+    # `skipped`), so a backlog cannot build up.
+    drop_when_busy = bool(prescaled) and live
+    slot_wait = 1.0 / max(fps, 1.0)
     while not (args.max_frames and i >= args.max_frames):
         if pace:  # files: play at the video's own speed (streams and cameras are already real time)
             wait = t_start + i / fps - time.perf_counter()
@@ -262,9 +290,9 @@ def reader_proc_pyav(args, shm, H, W, free_slots, q_in, info):
         s = time.perf_counter()
         try:
             item = next(frames, None)
-        except Exception as e:  # stream dropped / timed out
+        except Exception as e:  # stream dropped / timed out / decoder crashed
             print(f"video source ended with an error: {e}", flush=True)
-            item = None
+            item, error = None, str(e)
         if item is None:
             break
         yuv, h, w, ts = item
@@ -286,7 +314,15 @@ def reader_proc_pyav(args, shm, H, W, free_slots, q_in, info):
                 skipped += 1
                 i += 1
                 continue
-        k = free_slots.get()
+        if drop_when_busy:
+            try:
+                k = free_slots.get(timeout=slot_wait)
+            except queue.Empty:  # counting is behind: drop this frame rather than fall behind real time
+                skipped += 1
+                i += 1
+                continue
+        else:
+            k = free_slots.get()
         if prescaled:
             lb.buffers[k, :prescaled[0], :prescaled[1]] = yuv  # already letterboxed BGR from the hardware
         else:
@@ -295,7 +331,7 @@ def reader_proc_pyav(args, shm, H, W, free_slots, q_in, info):
         q_in.put((i, k, (h, w), time.perf_counter(), lag, skipped))
         i += 1
     q_in.put(None)
-    info.put(("reader", busy, i))
+    info.put(("reader", busy, i, error))
 
 
 def reader_proc(args, shm, H, W, free_slots, q_in, info):
@@ -325,7 +361,7 @@ def reader_proc(args, shm, H, W, free_slots, q_in, info):
         q_in.put((i, k, frame.shape[:2], time.perf_counter(), 0.0, 0))
         i += 1
     q_in.put(None)
-    info.put(("reader", busy, i))
+    info.put(("reader", busy, i, None))
     cap.release()
 
 
@@ -372,9 +408,9 @@ def render_view(slot, hw, H, W, boxes, bags, counter, scale=2):
             final, status = shown
             good = status == "OK" and final == counter.cfg.expected
             col = (80, 200, 80) if good else (60, 60, 235)  # BGR: green / red
-            text = f"Bag {tid}: {final}"
+            text = f"Bag {counter.numbers.get(tid, '?')}: {final}"
         else:
-            col, text = (200, 200, 200), f"Bag {tid}: {len(g)}..."
+            col, text = (200, 200, 200), f"{len(g)}..."
         for i in g:
             x1, y1, x2, y2 = (boxes[i] * k).astype(int)
             cv2.rectangle(vis, (x1, y1), (x2, y2), col, 1)
@@ -444,7 +480,7 @@ def post_proc(args, H, W, fps, q_out, info):
                            extrasaction="ignore")
     if new_file:
         w_csv.writeheader()
-    rows, busy, last = [], 0.0, 0
+    n_bags, n_ok, last_bag_id, busy, last = 0, 0, args.first_bag_id - 1, 0.0, 0  # totals only: memory stays flat
     view = ViewWriter(args.view_fd) if args.view_fd else None
     if args.events:
         emit({"type": "start", "source": args.source, "fps": fps, "expected": cfg.expected,
@@ -452,11 +488,15 @@ def post_proc(args, H, W, fps, q_out, info):
     t_stats, n_stats = time.perf_counter(), 0
 
     def report(found, t_frame):
+        nonlocal n_bags, n_ok, last_bag_id
         for r in found:
             r["pulse"] = out.send_result(r["status"], r["packet_count"], cfg.expected)
             r["latency_ms"] = round((time.perf_counter() - t_frame) * 1000, 1)  # frame read -> pulse queued
             r["datetime"] = time.strftime("%Y-%m-%d %H:%M:%S")
-            rows.append(r)
+            n_bags, n_ok, last_bag_id = n_bags + 1, n_ok + (r["pulse"] == "ok"), r["bag_id"]
+            if r.get("unseen"):
+                print(f"bag {r['bag_id']} passed without ever being fully in view ({r['packet_count']} packets at "
+                      "most): CHECK", flush=True)
             w_csv.writerow(r)
             f_csv.flush()
             os.fsync(f_csv.fileno())  # on disk now: a power cut loses at most the bag being written
@@ -467,7 +507,7 @@ def post_proc(args, H, W, fps, q_out, info):
                       f"agreement {r['agreement']:.2f}  -> {r['pulse'].upper()} pulse (pin {out.pins[r['pulse']]})",
                       flush=True)
 
-    lag_max, skipped, n_ignored = 0.0, 0, 0
+    lag_max, skipped, n_ignored, n_unseen = 0.0, 0, 0, 0
     while (item := q_out.get()) is not None:
         i, outs, hw, t_frame, slot, lag, skipped = item
         lag_max = max(lag_max, lag)
@@ -476,6 +516,7 @@ def post_proc(args, H, W, fps, q_out, info):
         bags = counter.update(i, boxes, hw[0])
         found = counter.finished(i)
         busy += time.perf_counter() - s
+        n_unseen += sum(1 for r in found if r.get("unseen"))
         report(found, t_frame)
         while counter.ignored:
             g = counter.ignored.pop()
@@ -492,20 +533,21 @@ def post_proc(args, H, W, fps, q_out, info):
             now = time.perf_counter()
             emit({"type": "stats", "frame": i, "fps": round(n_stats / (now - t_stats), 1),
                   "packets_visible": int(len(boxes)), "bags_visible": len(bags), "pulse_errors": out.errors,
-                  "port_reopens": out.reopens, "port_drops": out.drops, "pulses_late": out.late,
+                  "port_reopens": out.reopens, "port_drops": out.drops, "pulses_late": out.late, "pulses_cut": out.cut,
                   "lag_s": round(lag_max, 2), "skipped": skipped,
-                  "ignored": n_ignored})
+                  "ignored": n_ignored, "unseen": n_unseen})
             t_stats, n_stats, lag_max = now, 0, 0.0
-    report(counter.finished(last, flush=True), time.perf_counter())
+    found = counter.finished(last, flush=True)
+    n_unseen += sum(1 for r in found if r.get("unseen"))
+    report(found, time.perf_counter())
     out.close()
     f_csv.close()
     if args.events:
-        ok = sum(r["pulse"] == "ok" for r in rows)
-        emit({"type": "done", "frames": last + 1, "bags": len(rows), "ok": ok, "reject": len(rows) - ok,
-              "pulses_sent": len(out.log), "pulse_errors": out.errors, "pulses_late": out.late,
-              "port_drops": out.drops, "skipped": skipped, "ignored": n_ignored,
-              "last_bag_id": max((r["bag_id"] for r in rows), default=args.first_bag_id - 1), "csv": args.csv})
-    info.put(("post", busy, rows, len(out.log), out.pins, out.errors, out.port))
+        emit({"type": "done", "frames": last + 1, "bags": n_bags, "ok": n_ok, "reject": n_bags - n_ok,
+              "pulses_sent": out.sent, "pulse_errors": out.errors, "pulses_late": out.late, "pulses_cut": out.cut,
+              "port_drops": out.drops, "skipped": skipped, "ignored": n_ignored, "unseen": n_unseen,
+              "last_bag_id": last_bag_id, "csv": args.csv})
+    info.put(("post", busy, (n_bags, n_ok), out.sent, out.pins, out.errors, out.port))
 
 
 def rs232_test(args):
@@ -521,7 +563,7 @@ def rs232_test(args):
             time.sleep(out.pulse_s[kind] + out.gap_s + args.test_pause)
     print("line states after:", out.status())
     out.close()
-    print("done; pulses sent:", len(out.log), "| failed:", out.errors)
+    print("done; pulses sent:", out.sent, "| failed:", out.errors)
 
 
 def main():
@@ -580,7 +622,8 @@ def main():
     viewing = [args.view_fd and not args.events]  # the UI says when someone watches (SIGUSR1 / SIGUSR2)
     signal.signal(signal.SIGUSR1, lambda *_: viewing.__setitem__(0, True))
     signal.signal(signal.SIGUSR2, lambda *_: viewing.__setitem__(0, False))
-    shm = shared_memory.SharedMemory(create=True, size=N_SLOTS * H * W * 3)
+    remove_stale_shm()
+    shm = shared_memory.SharedMemory(name=f"{SHM_PREFIX}{os.getpid()}", create=True, size=N_SLOTS * H * W * 3)
     reader = post = det = free_slots = q_out = None
     try:
         free_slots, q_in, q_out, info = ctx.Queue(), ctx.Queue(), ctx.Queue(maxsize=4), ctx.Queue()
@@ -661,21 +704,26 @@ def main():
         shm.close()
         shm.unlink()
 
-    _, rbusy, _ = stats["reader"]
+    _, rbusy, _, read_error = stats["reader"]
     if n == 0:  # the source opened but gave no frames (bad file, stream refused or dropped)
         msg = "no video frames could be read from the source (see the log for the reason)"
         if args.events:
             emit({"type": "error", "message": msg})
         print(msg, flush=True)
         raise SystemExit(3)
-    _, pbusy, rows, pulses, pins, perr, port = stats["post"]
+    _, pbusy, (n_bags, ok), pulses, pins, perr, port = stats["post"]
     lagging = stats.get("lagging")
-    ok = sum(r["pulse"] == "ok" for r in rows)
     print(f"\n{n} frames in {wall:.1f} s = {n / max(wall, 1e-9):.1f} fps | busy per frame: reader {rbusy / max(n, 1) * 1000:.1f} ms, "
           f"npu {npu / max(n, 1) * 1000:.1f} ms, post {pbusy / max(n, 1) * 1000:.1f} ms")
-    print(f"{len(rows)} bags: {ok} OK pulses (pin {pins['ok']}), {len(rows) - ok} reject pulses (pin {pins['reject']}) | "
+    print(f"{n_bags} bags: {ok} OK pulses (pin {pins['ok']}), {n_bags - ok} reject pulses (pin {pins['reject']}) | "
           f"{pulses} pulses sent on {port or args.serial}" + (f", {perr} FAILED" if perr else "")
           + f" | model {Path(args.model).stem} | csv {args.csv}")
+    if read_error:  # the video stopped with an error part way (decoder crash, broken file): not a normal end
+        msg = f"the video stopped with an error after {n} frames: {read_error}"
+        if args.events:
+            emit({"type": "error", "message": msg})
+        print(msg, flush=True)
+        raise SystemExit(6)
     if lagging:
         raise SystemExit(4)
 

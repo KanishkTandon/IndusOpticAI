@@ -289,7 +289,7 @@ function addBag(b, fresh) {
                  isOk(b) ? 'Green' : 'Red'];
   cells.forEach((c, i) => {
     const td = document.createElement('td');
-    if (i === 3) { const s = document.createElement('span'); s.className = 'badge ' + (isOk(b) ? 'ok' : 'bad'); s.textContent = b.status; td.append(s); }
+    if (i === 3) { const s = document.createElement('span'); s.className = 'badge ' + (isOk(b) ? 'ok' : 'bad'); s.textContent = b.status; if (b.unseen) s.title = 'never fully in view'; td.append(s); }
     else td.textContent = c;
     tr.append(td);
   });

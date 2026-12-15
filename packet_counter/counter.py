@@ -36,8 +36,12 @@ class CountConfig:
     lost_s: float = 1.0         # a hidden bag keeps its id for this long (s)
     merge_ratio: float = 1.10   # groups that together fit in this x a normal bag's height are one bag
     split_ratio: float = 1.60   # a group taller than this x a normal bag's height is two bags touching
-    full_height: float = 0.80   # "fully visible" also needs this x a normal bag's height (an entering part whose
-                                # edge row is not detected can look complete)
+    full_height: float = 0.80   # near the edge bags come in from, "fully visible" also needs this x a normal bag's
+    edge_zone: float = 0.25     # height (an entering part whose edge row is not detected can look complete); "near"
+                                # = its leading edge within edge_zone x a normal bag's height of that frame edge
+    unseen_check: float = 0.5   # a bag that passes without ever being fully visible gives a CHECK if it showed at
+                                # least this x expected packets (it is never let through without a result)
+    flip_s: float = 2.0         # the belt direction only changes after the speed has pointed the other way this long
 
 
 def group_into_bags(boxes: np.ndarray, gap_px: float) -> list[np.ndarray]:
@@ -145,9 +149,14 @@ class BagCounter:
         again, and two bags touching each other are split at their largest gap
       * a short-lived group that disappears in mid-view without ever being counted properly is ignored instead of
         triggering a reject (it is reported in `ignored`)
+      * a bag is never let through without a result: one that leaves without ever having been fully visible
+        (camera moved, view blocked) is decided CHECK when its track ends, if it showed at least `unseen_check`
+        of the expected packets (marked `unseen`)
       * close cameras, where a bag nearly fills the frame: a bag still entering the view (touching the edge it
-        comes in from) is never decided and its earlier counts are dropped; once the normal bag height is known a part shorter than
-        `full_height` of it does not count as fully visible. The end of a leaving bag (cut by one edge) and the
+        comes in from) is never decided and its earlier counts are dropped; once the normal bag height is known, a
+        part near the entry edge shorter than `full_height` of it does not count as fully visible (in mid-view
+        any height counts, so the learned height follows a camera that was moved). The belt direction is held
+        steady: it only flips after `flip_s` seconds of the other direction. The end of a leaving bag (cut by one edge) and the
         start of the next (cut by the other) are never joined into one bag, nor are two parts when a tracked bag
         covers only one of them
     """
@@ -159,7 +168,9 @@ class BagCounter:
     last_seen: dict = field(default_factory=dict)
 
     def __post_init__(self):
-        self.tracker = BagTracker(max_lost=max(3, int(self.fps * self.cfg.lost_s)), first_id=self.first_id)
+        self.tracker = BagTracker(max_lost=max(3, int(self.fps * self.cfg.lost_s)))
+        self.next_number = self.first_id  # bags are numbered when decided, so the numbers have no gaps
+        self.numbers: dict = {}        # tid -> bag number, while its track lives
         self.last_full: dict = {}
         self.was_full: dict = {}       # tid -> fully visible when last seen (False = leaving / entering)
         self.entering: dict = {}       # tid -> touching the edge it comes in from when last seen (more still to come)
@@ -167,6 +178,24 @@ class BagCounter:
         self.decided: dict = {}        # tid -> (packet_count, status), until its track is gone
         self.bag_heights: deque = deque(maxlen=15)
         self.ignored: list = []        # groups dropped as fragments (for the log)
+        self.seen: dict = defaultdict(int)  # tid -> frames seen while undecided (fully visible or not)
+        self.max_packets: dict = {}    # tid -> most packets seen in one frame while undecided
+        self.min_seen = max(self.cfg.min_frames, int(self.fps * 0.3))
+        self.direction = 0             # +1 belt moves down the image, -1 up, 0 not known yet
+        self._flip = 0
+
+    def _update_direction(self, vy: float):
+        s = 1 if vy > 0.5 else -1 if vy < -0.5 else 0
+        if not s:
+            return
+        if self.direction == 0:
+            self.direction = s
+        elif s != self.direction:
+            self._flip += 1
+            if self._flip >= self.cfg.flip_s * self.fps:
+                self.direction, self._flip = s, 0
+        else:
+            self._flip = 0
 
     # ---------------------------------------------------------------- normal bag height, learned from OK bags
     def bag_height(self) -> float | None:
@@ -193,6 +222,7 @@ class BagCounter:
             # the one before (close camera), not one bag with a band across it
             ends = top(merged[-1]) <= self.cfg.edge and bot(g) >= frame_h - self.cfg.edge if merged else False
             if (merged and not ends and bot(g) - top(merged[-1]) <= self.cfg.merge_ratio * hb
+                    and min(len(g), len(merged[-1])) >= 3  # one or two stray boxes are noise, not part of a bag
                     and not two_bags(merged[-1], g)):
                 merged[-1] = np.concatenate([merged[-1], g])
             else:
@@ -215,25 +245,33 @@ class BagCounter:
 
     # ---------------------------------------------------------------- per frame
     def update(self, fi: int, boxes: np.ndarray, frame_h: int):
-        """Feed one frame's packet boxes. Returns [(bag_id, packet_idx, bag_box, fully_visible), ...]."""
+        """Feed one frame's packet boxes. Returns [(track_id, packet_idx, bag_box, fully_visible), ...]."""
         groups = self._regroup(boxes, group_into_bags(boxes, self.cfg.gap), frame_h, fi)
         groups = [g for g in groups if len(g) >= self.cfg.min_packets]
         bag_boxes = np.array([[boxes[g, 0].min(), boxes[g, 1].min(), boxes[g, 2].max(), boxes[g, 3].max()]
                               for g in groups], np.float32).reshape(-1, 4)
         out = []
-        hb, vy, e = self.bag_height(), float(self.tracker.v[1]), self.cfg.edge
-        for g, bb, tid in zip(groups, bag_boxes, self.tracker.update(bag_boxes, fi)):
+        ids = self.tracker.update(bag_boxes, fi)
+        self._update_direction(float(self.tracker.v[1]))
+        hb, dirn, e = self.bag_height(), self.direction, self.cfg.edge
+        zone = e + self.cfg.edge_zone * hb if hb else 0
+        for g, bb, tid in zip(groups, bag_boxes, ids):
             at_top, at_bottom = bb[1] <= e, bb[3] >= frame_h - e
-            full = not at_top and not at_bottom and (hb is None or bb[3] - bb[1] >= self.cfg.full_height * hb)
+            near_top, near_bottom = bb[1] < zone, bb[3] > frame_h - zone
+            near_entry = near_top if dirn > 0 else near_bottom if dirn < 0 else (near_top or near_bottom)
+            full = (not at_top and not at_bottom
+                    and (hb is None or not near_entry or bb[3] - bb[1] >= self.cfg.full_height * hb))
             self.was_full[tid] = full
-            # moving down (vy > 0) a bag comes in at the top; moving up, at the bottom. Speed unknown: no rule
-            self.entering[tid] = bool((vy > 0.5 and at_top and not at_bottom) or (vy < -0.5 and at_bottom and not at_top))
+            # moving down (dirn > 0) a bag comes in at the top; moving up, at the bottom. Direction unknown: no rule
+            self.entering[tid] = bool((dirn > 0 and at_top and not at_bottom) or (dirn < 0 and at_bottom and not at_top))
             if self.entering[tid] and tid not in self.decided:  # anything counted so far was only part of it
                 for d in (self.counts, self.heights, self.last_full):
                     d.pop(tid, None)
             if tid not in self.decided:
                 self.first_seen.setdefault(tid, fi)
                 self.last_seen[tid] = fi
+                self.seen[tid] += 1
+                self.max_packets[tid] = max(self.max_packets.get(tid, 0), len(g))
                 if full:
                     self.counts[tid].append(len(g))
                     self.heights[tid].append(float(bb[3] - bb[1]))
@@ -262,26 +300,43 @@ class BagCounter:
             vanished = not alive or self.tracker.lost(tid, fi) > 0
             if len(c) < self.cfg.min_frames:
                 if vanished and self.was_full.get(tid, False):  # appeared and vanished in mid-view: a fragment
-                    self.ignored.append({"bag_id": tid, "frame": fi, "frames_counted": len(c), "packets": final})
+                    self.ignored.append({"track": tid, "frame": fi, "frames_counted": len(c), "packets": final})
                     self._forget(tid, keep=False)
                     continue
                 status = "CHECK"
-            if status == "OK" and self.heights[tid]:
-                self.bag_heights.append(float(np.median(self.heights[tid])))
-            rows.append({"bag_id": tid, "decided_frame": fi, "time_s": round(self.first_seen[tid] / self.fps, 2),
+            if status != "CHECK" and self.heights[tid]:  # every clearly counted bag (OK, SHORT, OVER): the height
+                self.bag_heights.append(float(np.median(self.heights[tid])))  # follows a camera that was moved
+            rows.append({"bag_id": self._number(tid), "track": tid, "decided_frame": fi,
+                         "time_s": round(self.first_seen[tid] / self.fps, 2),
                          "packet_count": final, "agreement": round(agreement, 2), "frames_counted": len(c),
                          "status": status})
             self.decided[tid] = (final, status)
             self._forget(tid, keep=alive)
+        # tracks that ended without ever being fully visible: a CHECK if it was a bag, so nothing passes unjudged
+        for tid in [t for t in self.seen if t not in self.tracker.tracks and t not in self.counts]:
+            n, most = self.seen.pop(tid), self.max_packets.pop(tid, 0)
+            if n >= self.min_seen and most >= self.cfg.unseen_check * self.cfg.expected and tid not in self.decided:
+                rows.append({"bag_id": self._number(tid), "track": tid, "decided_frame": fi,
+                             "time_s": round(self.first_seen.get(tid, fi) / self.fps, 2), "packet_count": most,
+                             "agreement": 0.0, "frames_counted": 0, "status": "CHECK", "unseen": True})
+            for d in (self.first_seen, self.last_seen):
+                d.pop(tid, None)
         for tid in [t for t in self.decided if t not in self.tracker.tracks]:
             del self.decided[tid]
+        for tid in [t for t in self.numbers if t not in self.tracker.tracks]:
+            del self.numbers[tid]
         for tid in [t for t in self.was_full if t not in self.tracker.tracks and t not in self.counts]:
             del self.was_full[tid]
             self.entering.pop(tid, None)
         return rows
 
+    def _number(self, tid: int) -> int:
+        self.numbers[tid], self.next_number = self.next_number, self.next_number + 1
+        return self.numbers[tid]
+
     def _forget(self, tid: int, keep: bool):
-        for d in (self.counts, self.first_seen, self.last_seen, self.last_full, self.heights):
+        for d in (self.counts, self.first_seen, self.last_seen, self.last_full, self.heights, self.seen,
+                  self.max_packets):
             d.pop(tid, None)
         if not keep:
             self.was_full.pop(tid, None)
@@ -296,7 +351,7 @@ class BagCounter:
 
     def label(self, tid: int, visible: int) -> str:
         d = self.display(tid)
-        return f"Bag {tid}: {d[0]} pkts [{d[1]}]" if d else f"Bag {tid}: {visible} visible (partial)"
+        return f"Bag {self.numbers.get(tid, '?')}: {d[0]} pkts [{d[1]}]" if d else f"Bag: {visible} visible (partial)"
 
     def results(self) -> list[dict]:
         """Offline mode: every bag seen (call without finished())."""
@@ -306,7 +361,7 @@ class BagCounter:
                 continue
             final, status, agreement = verdict(c, self.cfg)
             rows.append({
-                "bag_id": tid, "first_frame": self.first_seen[tid], "last_frame": self.last_seen[tid],
+                "bag_id": self.first_id + len(rows), "track": tid, "first_frame": self.first_seen[tid], "last_frame": self.last_seen[tid],
                 "time_s": round(self.first_seen[tid] / self.fps, 2), "packet_count": final,
                 "agreement": round(agreement, 2), "frames_counted": len(c), "status": status,
             })

@@ -15,8 +15,12 @@ Pulses are sent from their own thread, so they never hold up the video pipeline.
 
 The USB adapter can drop off USB for a second (electrical interference) and come back, often under another
 /dev/ttyUSBn. A watcher thread checks the port every 0.5 s, closes it when the adapter is gone and reopens it
-as soon as it is back. A pulse that fails is sent again once the port is back, if that is within `retry_s`
-of when it was due; otherwise it is counted as lost (`errors`). `drops`, `late` and `reopens` count the rest.
+as soon as it is back. A pulse that could not be switched on is sent again once the port is back, if that is
+within `retry_s` of when it was due; otherwise it is counted as lost (`errors`). A pulse that was switched on
+but could not be switched off is *not* sent again (the receiver may already have seen it; the line drops when
+the adapter resets): it counts as sent, and in `cut`. `drops`, `late` and `reopens` count the rest.
+If the reject output ever drives something mechanical (a gate, a kicker) set retry_s to 0: a late pulse would
+act on the wrong bag.
 device="auto" picks the first USB serial port.
 """
 from __future__ import annotations
@@ -24,6 +28,7 @@ from __future__ import annotations
 import glob
 import os
 import queue
+from collections import deque
 import sys
 import threading
 import time
@@ -58,13 +63,15 @@ class PulseOutput:
         self.errors, self.last_error = 0, "port not found"
         self.reopens, self._opened = 0, False  # reopens = the adapter came back after dropping off USB
         self.drops, self.late = 0, 0            # adapter gone (seen by the watcher); pulses sent again after a drop
+        self.cut = 0                             # pulses switched on whose switch-off failed (not sent again)
         self.dev = None                          # the /dev/ttyUSBn the open port really is
         self.stopping = threading.Event()
         if not dry_run and not self._open():
             self._warn(f"RS232 port {device} not available ({self.last_error}); counting continues, "
                        "pulses resume when it is plugged in")
         self.q: queue.Queue = queue.Queue()
-        self.log: list[tuple[float, str, int]] = []  # (time, kind, pin) of every pulse sent
+        self.sent = 0                            # pulses sent
+        self.log: deque = deque(maxlen=200)      # (time, kind, pin) of the latest pulses (bounded: runs for weeks)
         self.worker = threading.Thread(target=self._run, daemon=True)
         self.worker.start()
         if not dry_run:
@@ -147,34 +154,43 @@ class PulseOutput:
             return {name: bool(getattr(self.ser, a)) for _, (name, a) in INPUTS.items()}
 
     # --- pulses
-    def _send(self, kind) -> bool:
+    def _send(self, kind) -> str:
+        """'sent', 'not sent' (could not switch on: may be sent again) or 'cut' (on, but the switch-off failed)."""
         pin, length = self.pins[kind], self.pulse_s[kind]
         if self.dry_run:
             time.sleep(length)
-            return True
+            return "sent"
         with self.lock:
             if self.ser is None and not self._open():
-                return False
+                return "not sent"
         active = not self.idle_state[pin]
+        stage = "not sent"
         try:
             with self.lock:
                 self._set(pin, active)
+            stage = "cut"
             time.sleep(length)
             with self.lock:
                 self._set(pin, not active)
-            return True
+            return "sent"
         except (serial.SerialException, OSError, AttributeError) as e:  # adapter gone (AttributeError: closed meanwhile)
             self.last_error = f"{self.port}: {e}"
             with self.lock:
                 self._close()
-            return False
+            return stage
 
     def _run(self):
         while (item := self.q.get()) is not None:
             kind, due = item
             pin, tries = self.pins[kind], 0
             while True:
-                if self._send(kind):
+                result = self._send(kind)
+                if result == "cut":  # it was on: the receiver may have seen it, so sending again could double it
+                    self.cut += 1
+                    self._warn(f"{kind.upper()} pulse (pin {pin}) was cut short: the adapter dropped off while it "
+                               f"was on ({self.last_error}); not sent again")
+                if result != "not sent":
+                    self.sent += 1
                     self.log.append((time.time(), kind, pin))
                     if tries:
                         self.late += 1
@@ -184,7 +200,7 @@ class PulseOutput:
                 tries += 1
                 if tries == 1:
                     self._warn(f"could not send the {kind.upper()} pulse (pin {pin}): {self.last_error}; retrying")
-                if time.monotonic() - due > self.retry_s:
+                if time.monotonic() - due >= self.retry_s:
                     self.errors += 1
                     self._warn(f"{kind.upper()} pulse (pin {pin}) lost: the adapter did not come back within "
                                f"{self.retry_s:.0f} s")

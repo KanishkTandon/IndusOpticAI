@@ -49,8 +49,15 @@ for only 0.15 to 0.3 s and the vote has few frames, so more bags come out CHECK.
 against what goes wrong at that distance: a bag still coming in (touching the edge it enters from) is not
 decided, and what it counted before is dropped, because the packets cut by the edge are not detected and
 the visible part can look like a complete bag (that phone video's 7th bag of 30 was rejected as 12); once
-the normal bag height is known, a part shorter than 80% of it never counts as a whole bag; and the end of
-one bag is not joined to the start of the next.
+the normal bag height is known, a part near the entry edge shorter than 80% of it never counts as a whole
+bag; and the end of one bag is not joined to the start of the next. The belt direction is held steady (it
+only flips after 2 s the other way), and the normal bag height is learned from every clearly counted bag,
+so it follows a camera that was moved.
+
+**Every bag gets a result.** A bag that passes without ever being fully in view (camera moved, view
+blocked) is decided CHECK when it has gone, if it showed at least half the expected packets; the CSV and
+the page mark it `unseen` ("never fully in view"). Bags are numbered when they are decided, so the numbers
+in the CSV have no gaps.
 
 ### RS232 lights
 
@@ -64,11 +71,14 @@ A USB-RS232 adapter (Prolific PL2303) drives the lights through its control line
 
 Pulses are at least 200 ms apart. The USB adapter can drop off USB for a moment (electrical
 interference) and come back as another `/dev/ttyUSBn`. A watcher checks the port every 0.5 s, closes it when
-the adapter is gone and reopens it as soon as it is back; a pulse that failed is sent again if the adapter
-is back within 3 s (`--pulse-retry-s`), otherwise it is counted as lost. The port is opened at baud rate 0:
+the adapter is gone and reopens it as soon as it is back; a pulse that could not be switched on is sent
+again if the adapter is back within 3 s (`--pulse-retry-s`), otherwise it is counted as lost. A pulse that
+was on when the adapter dropped is not sent again, since the receiver may already have seen it (counted as
+"cut short"). If the red output ever drives a reject gate or kicker, use `--pulse-retry-s 0`: a late pulse
+would act on the wrong bag. The port is opened at baud rate 0:
 at a real baud rate Linux switches DTR and RTS on for a moment on every open, which flashed both lamps each
 time the adapter reconnected (`--serial-baud 9600` restores the old behaviour). The run log's health line
-counts adapter drops, pulses re-sent and pulses lost. Test the wiring with `./py.sh rk_count.py --rs232-test`.
+counts adapter drops, pulses re-sent, cut short and lost. Test the wiring with `./py.sh rk_count.py --rs232-test`.
 
 ## Web UI
 
@@ -104,7 +114,8 @@ each reconnect, and a health line every minute:
 
 ```
 2026-12-15 09:13:08 health: fps 25.5 (min 0.9) | lag max 0.60 s | frames skipped 285 | bags 9 (OK 9, reject 0) |
-  pulses lost 0 | pulses re-sent 0 | adapter drops 0 | serial reopens 0 | fragments ignored 0 | restarts 1 | SoC 84.4 C | load 7.07 | free mem 3392 MB | server rss 50 MB
+  pulses lost 0 | pulses re-sent 0 | pulses cut short 0 | adapter drops 0 | serial reopens 0 | fragments ignored 0 |
+  bags never fully seen 0 | restarts 1 | SoC 84.4 C | load 7.07 | free mem 3392 MB | server rss 50 MB
 ```
 
 The run that should resume after a restart is kept in `state/last_run.json`.
@@ -126,7 +137,9 @@ Main options: `--expected 30`, `--conf 0.45`, `--serial auto|none|/dev/ttyUSB0`,
 `--reject-pin 4`, `--ok-ms 100`, `--reject-ms 1200`, `--gap-ms 200`, `--csv <file>`, `--realtime`,
 `--max-lag 5` (streams: exit code 4 when this many seconds behind), `--append` and `--first-bag-id N`
 (used by the UI when it reconnects). Exit code 5 means the reader or post process died; the run ends at once
-instead of hanging. `kill -QUIT <pid>` prints where every thread of a running counter is (for hangs).
+instead of hanging. Exit code 6 means the video stopped with an error part way (decoder crash, broken file):
+a file run then shows an error instead of "finished" with bags missing. Shared memory left by a counter that
+was killed outright is removed when the next one starts. `kill -QUIT <pid>` prints where every thread of a running counter is (for hangs).
 
 A live source that falls more than 1 s behind real time skips every other frame until it has caught up
 (bags move about 7 px per frame, so counting is not affected; tested with every 2nd and 3rd frame).
@@ -246,6 +259,10 @@ to the model's input size and converts it to BGR in hardware (`gst-launch-1.0 ..
 height=416 format=BGR ! fdsink`). The counter reads the small frames from a pipe. `--decoder auto` (the
 default) uses it when installed and falls back to software decoding (PyAV) when it is not, or when the
 hardware path cannot start; the log says which one is used (`video decoder: hardware (Rockchip VPU) ...`).
+The hardware decoder gives no frame time stamps, so lag is not measured with it (it shows 0). Instead, on
+a live source the reader never waits for counting: a frame with no free buffer within one frame time is
+dropped and counted in `frames skipped`, so a backlog cannot build up (tested: counting frozen for 3 s, 94
+frames dropped, back to real time within half a second, every bag counted).
 
 Measured on the sample video at real speed, with the live run going at the same time:
 
@@ -280,7 +297,11 @@ Replays the detections the board recorded for the sample video (`tests/data/samp
 counter: 9 bags of 30; the same with every 2nd and 3rd frame; a bag hidden for 0.85 s (was counted twice);
 an arm hiding one row of a bag (was a false reject plus an extra bag); two bags touching; a simulated close
 camera where a bag nearly fills the frame (4 cases; every bag used to be decided from a partly entered view,
-6 to 21 packets); and 20 loops of the video with no per-bag data left behind (memory used to grow with every bag).
+6 to 21 packets); a camera moved after 3 bags (bags 0.7, 0.85 and 1.3 times the size; at 0.7 five bags used to
+pass with no result); a wrong belt speed for 20 frames while a bag leaves (it used to lose the bag); bags
+never fully in view (each one that passes gets a CHECK); and 20 loops of the video with no per-bag data left
+behind (memory used to grow with every bag). `test_rs232.py` also checks that a pulse cut short by a drop is
+not sent twice, and that `--pulse-retry-s 0` never sends late.
 `test_lag.py` checks that a burst at connect, a constant delay or network jitter does not look like lag,
 while a real backlog does.
 
