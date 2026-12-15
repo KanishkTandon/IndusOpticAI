@@ -110,9 +110,10 @@ Board: Ubuntu 24.04 aarch64, Python 3.12 with the packages in `requirements-boar
 Main options: `--expected 30`, `--conf 0.45`, `--serial auto|none|/dev/ttyUSB0`, `--ok-pin 7`,
 `--reject-pin 4`, `--ok-ms 100`, `--reject-ms 1200`, `--gap-ms 200`, `--csv <file>`, `--realtime`,
 `--max-lag 5` (streams: exit code 4 when this many seconds behind), `--append` and `--first-bag-id N`
-(used by the UI when it reconnects).
+(used by the UI when it reconnects). Exit code 5 means the reader or post process died; the run ends at once
+instead of hanging. `kill -QUIT <pid>` prints where every thread of a running counter is (for hangs).
 
-A live source that falls more than 0.5 s behind real time skips every other frame until it has caught up
+A live source that falls more than 1 s behind real time skips every other frame until it has caught up
 (bags move about 7 px per frame, so counting is not affected; tested with every 2nd and 3rd frame).
 
 The UI as a service that starts on boot and restarts if it stops:
@@ -227,12 +228,15 @@ count_packets.py, benchmark.py, speed_test.py    PC version and benchmarks
 
 ```sh
 python tests/test_counter.py
+python tests/test_lag.py
 ```
 
 Replays the detections the board recorded for the sample video (`tests/data/sample_boxes.npz`) through the
 counter: 9 bags of 30; the same with every 2nd and 3rd frame; a bag hidden for 0.85 s (was counted twice);
 an arm hiding one row of a bag (was a false reject plus an extra bag); two bags touching; and 20 loops of
 the video with no per-bag data left behind (memory used to grow with every bag).
+`test_lag.py` checks that a burst at connect, a constant delay or network jitter does not look like lag,
+while a real backlog does.
 
 ## Board settings (15 Dec 2026)
 

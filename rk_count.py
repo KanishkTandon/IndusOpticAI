@@ -18,7 +18,7 @@ For the web UI (ui/server.js): --events prints one JSON object per line (start /
 only drawn while someone watches: SIGUSR1 = a viewer connected, SIGUSR2 = no viewers.
 
 Live sources (streams, cameras) are checked for lag: how far the newest decoded frame is behind real time. When
-it falls behind by more than 0.5 s, every other frame is skipped until it has caught up; if it is still more than
+it falls behind by more than 1 s, every other frame is skipped until it has caught up; if it is still more than
 --max-lag seconds behind, the run ends with exit code 4 so the UI can reconnect with an empty buffer.
 """
 from __future__ import annotations
@@ -104,29 +104,33 @@ def pyav_frames(src: str):
 class LagMeter:
     """How far behind real time the newest frame of a live source is (s).
 
-    lag = (arrival time - frame time stamp) - the smallest such offset seen so far, i.e. relative to the frame
-    that arrived fastest. A jump in the time stamps (stream restarted, sender looping) resets the reference. The
-    reference creeps up by 1 ms per second, so a sender clock that runs slower than the board's is not taken for
-    lag over a long run (a real backlog grows hundreds of times faster than that).
+    lag = (arrival time - frame time stamp) - reference, where the reference is the smallest such offset seen,
+    i.e. the frame that arrived fastest. Frames of the first 3 s after connecting are not used for it (the
+    server sends a burst then, which would make a normal stream look late). The reference rises by 0.02 s per
+    second towards the current offset, so a constant offset (network delay, sender clock drift) fades out in
+    about half a minute, while a real backlog keeps growing and stays visible. A jump in the time stamps
+    (stream restarted, sender looping) starts again.
     """
-    CREEP = 0.001
+    WARMUP_S, CREEP = 3.0, 0.02
 
-    def __init__(self):
-        self.ref, self.last_ts, self.last_now = None, None, None
+    def __init__(self, clock=time.perf_counter):
+        self.clock = clock
+        self.ref, self.last_ts, self.last_now, self.t0 = None, None, None, None
 
     def __call__(self, ts) -> float:
-        now = time.perf_counter()
+        now = self.clock()
         if ts is None:
             return 0.0
         if self.last_ts is not None and not (-0.5 < ts - self.last_ts < 5.0):
-            self.ref = None  # time stamps jumped: start again
+            self.ref, self.t0 = None, None  # time stamps jumped: start again
+        self.t0 = self.t0 if self.t0 is not None else now
         off = now - ts
         if self.ref is not None:
-            self.ref += (now - self.last_now) * self.CREEP
-        if self.ref is None or off < self.ref:
+            self.ref = min(off, self.ref + (now - self.last_now) * self.CREEP) if off > self.ref else off
+        elif now - self.t0 >= self.WARMUP_S:
             self.ref = off
         self.last_ts, self.last_now = ts, now
-        return off - self.ref
+        return 0.0 if self.ref is None else off - self.ref
 
 
 def reader_proc_pyav(args, shm, H, W, free_slots, q_in, info):
@@ -176,9 +180,9 @@ def reader_proc_pyav(args, shm, H, W, free_slots, q_in, info):
                     break
             else:
                 behind_since = None
-            if lag > 0.5:
+            if lag > 1.0:
                 catching_up = True
-            elif lag < 0.15:
+            elif lag < 0.3:
                 catching_up = False
             if catching_up and i % 2:  # behind: skip every other frame until caught up
                 skipped += 1
@@ -281,6 +285,35 @@ def render_view(slot, hw, H, W, boxes, bags, counter, scale=2):
         cv2.putText(vis, text, (10, ty), cv2.FONT_HERSHEY_SIMPLEX, 0.6, col, 2, cv2.LINE_AA)
     ok, jpg = cv2.imencode(".jpg", vis, [cv2.IMWRITE_JPEG_QUALITY, 75])
     return jpg.tobytes() if ok else None
+
+
+class ChildDied(Exception):
+    """The reader or post process ended without saying so (crashed or was killed)."""
+
+
+def qget(q, *procs):
+    """q.get() that wakes every 0.5 s: lets a pending SIGTERM be handled (a signal taken by another thread does
+    not interrupt a blocked read), and raises ChildDied instead of waiting forever if one of `procs` has died."""
+    while True:
+        try:
+            return q.get(timeout=0.5)
+        except queue.Empty:
+            if any(not p.is_alive() for p in procs):
+                try:
+                    return q.get(timeout=0.2)  # whatever it sent before it ended is in the pipe by now
+                except queue.Empty:
+                    raise ChildDied(next(p.name for p in procs if not p.is_alive())) from None
+
+
+def qput(q, item, *procs):
+    """q.put() on a bounded queue that wakes every 0.5 s, like qget(): if the process that empties it has died, a
+    plain put() would wait forever (and a SIGTERM could not end it)."""
+    while True:
+        try:
+            return q.put(item, timeout=0.5)
+        except queue.Full:
+            if any(not p.is_alive() for p in procs):
+                raise ChildDied(next(p.name for p in procs if not p.is_alive())) from None
 
 
 def emit(obj: dict):
@@ -428,6 +461,9 @@ def main():
     H, W = input_size_from_name(args.model)
     ctx = mp.get_context("fork")
 
+    import faulthandler
+    faulthandler.register(signal.SIGQUIT, all_threads=True)  # kill -QUIT <pid>: print where every thread is (hangs)
+
     def on_term(*_):  # stop cleanly on SIGTERM (the UI's Stop button), so shared memory is released
         raise KeyboardInterrupt
     signal.signal(signal.SIGTERM, on_term)
@@ -435,22 +471,23 @@ def main():
     signal.signal(signal.SIGUSR1, lambda *_: viewing.__setitem__(0, True))
     signal.signal(signal.SIGUSR2, lambda *_: viewing.__setitem__(0, False))
     shm = shared_memory.SharedMemory(create=True, size=N_SLOTS * H * W * 3)
-    reader = post = det = None
+    reader = post = det = free_slots = q_out = None
     try:
         free_slots, q_in, q_out, info = ctx.Queue(), ctx.Queue(), ctx.Queue(maxsize=4), ctx.Queue()
         for k in range(N_SLOTS):
             free_slots.put(k)
         # start the children before the NPU runtime is created in this process
-        reader = ctx.Process(target=reader_proc_pyav if args.decoder == "pyav" else reader_proc, args=(args, shm, H, W, free_slots, q_in, info), daemon=True)
+        reader = ctx.Process(target=reader_proc_pyav if args.decoder == "pyav" else reader_proc, name="reader",
+                             args=(args, shm, H, W, free_slots, q_in, info), daemon=True)
         reader.start()
-        fps = info.get()
+        fps = qget(info, reader)
         if isinstance(fps, tuple) and fps[0] == "error":
             if args.events:
                 emit({"type": "error", "message": fps[1]})
             print(fps[1], flush=True)
             reader.join()
             raise SystemExit(2)
-        post = ctx.Process(target=post_proc, args=(args, H, W, fps, q_out, info), daemon=True)
+        post = ctx.Process(target=post_proc, name="post", args=(args, H, W, fps, q_out, info), daemon=True)
         post.start()
 
         from packet_counter.rk_yolox import RKYOLOX
@@ -460,7 +497,7 @@ def main():
         t0, n, npu = None, 0, 0.0
         view_every, t_view = 1 / max(args.view_fps, 0.1), 0.0
         try:
-            while (item := q_in.get()) is not None:
+            while (item := qget(q_in, reader, post)) is not None:
                 i, k, hw, t_frame, lag, skipped = item
                 t0 = t0 or time.perf_counter()
                 s = time.perf_counter()
@@ -470,14 +507,14 @@ def main():
                 if args.view_fd and viewing[0] and s - t_view >= view_every:  # draw only while watched
                     slot, t_view = inputs[k].copy(), s
                 free_slots.put(k)
-                q_out.put((i, outs, hw, t_frame, slot, lag, skipped))
+                qput(q_out, (i, outs, hw, t_frame, slot, lag, skipped), post)
                 n += 1
         except KeyboardInterrupt:
             raise
-        q_out.put(None)
+        qput(q_out, None, post)
         stats = {}
         while not {"reader", "post"} <= stats.keys():
-            m = info.get()
+            m = qget(info, *(p for p in (reader, post) if p.name not in stats))
             stats[m[0]] = m  # "reader", "post", or "lagging" (the reader gave up on a lagging stream)
         post.join()
         reader.join()
@@ -486,6 +523,8 @@ def main():
         del inputs
     except KeyboardInterrupt:  # Stop: end the children, release the NPU, report
         inputs = None  # drop the view of shared memory before it is closed
+        for q in (x for x in (free_slots, q_out) if x is not None):
+            q.cancel_join_thread()  # do not wait at exit for data no one will read
         for p in (reader, post):
             if p is not None and p.is_alive():
                 p.terminate()
@@ -494,6 +533,20 @@ def main():
         if args.events:
             emit({"type": "stopped"})
         return
+    except ChildDied as e:  # a child crashed: clean up and exit with an error (the UI reconnects a stream)
+        inputs = None
+        for q in (x for x in (free_slots, q_out) if x is not None):
+            q.cancel_join_thread()
+        for p in (reader, post):
+            if p is not None and p.is_alive():
+                p.terminate()
+        if det is not None:
+            det.release()
+        msg = f"the {e} process stopped unexpectedly (exit code {(reader if str(e) == 'reader' else post).exitcode})"
+        if args.events:
+            emit({"type": "error", "message": msg})
+        print(msg, flush=True)
+        raise SystemExit(5)
     finally:
         shm.close()
         shm.unlink()
