@@ -219,10 +219,37 @@ count_packets.py, benchmark.py, speed_test.py    PC version and benchmarks
 - **USB-RS232 adapter drops** ("disabled by hub (EMI?)" in `dmesg`) about every 6 minutes near the
   lamps. A pulse can be lost when it happens. Use a shielded cable, a ferrite on the USB lead, flyback
   diodes on the relay coils, and a separate supply for the lamps.
-- **Software video decoding** takes about one CPU core. The RK3566 has a hardware decoder, but the board
-  image has no library for it (see the review in `docs/`).
 - **Heat:** the SoC runs at 72 to 78 C while counting (passive cooling starts at 75 C, 85 C is the next
   limit). Fit a heatsink and fan in the cabinet.
+
+## Hardware video decoding
+
+Files and RTSP streams (H.264 / H.265) are decoded by the RK3566's video decoder, which also scales each frame
+to the model's input size and converts it to BGR in hardware (`gst-launch-1.0 ... mppvideodec width=234
+height=416 format=BGR ! fdsink`). The counter reads the small frames from a pipe. `--decoder auto` (the
+default) uses it when installed and falls back to software decoding (PyAV) when it is not, or when the
+hardware path cannot start; the log says which one is used (`video decoder: hardware (Rockchip VPU) ...`).
+
+Measured on the sample video at real speed, with the live run going at the same time:
+
+| | hardware | software |
+|---|---|---|
+| reading video (reader + decoder) | 37% of one core | 143% |
+| all counter processes | 82% | 187% |
+| speed | 30.4 fps | 25.0 fps (could not keep up) |
+| result | 9 bags of 30, OK | 9 bags of 30, OK |
+
+The decoder needs three packages that are not in Ubuntu, from the Rockchip multimedia PPA
+(`ppa.launchpadcontent.net/jjriek/rockchip-multimedia`, Ubuntu 24.04 arm64). They have no install scripts,
+only libraries; installed on the board with `dpkg -i` from `/root/rkdebs/`:
+
+| Package | SHA-256 (first 16) |
+|---|---|
+| `librockchip-mpp1_1.5.0-1+git20240717.5275a9a6~noble_arm64.deb` | `a181662531fe9dae` |
+| `librga2_2.2.0-1+git20231208.a9fc19e6~noble1_arm64.deb` | `9fc09be42c98be3c` |
+| `gstreamer1.0-rockchip1_1.14-4+git240423.4d8322c+noble_arm64.deb` | `cf7953e8eb3159cd` |
+
+GStreamer itself (base, good and bad plugins) was already on the board.
 
 ## Tests
 

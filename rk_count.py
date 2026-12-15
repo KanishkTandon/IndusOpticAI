@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import itertools
 import json
 import multiprocessing as mp
 import os
@@ -101,6 +102,85 @@ def pyav_frames(src: str):
     return gen(), fps
 
 
+def mpp_available() -> bool:
+    """GStreamer with Rockchip's hardware video decoder (gstreamer1.0-rockchip1 + librockchip-mpp1) installed?"""
+    import shutil
+    import subprocess
+    if not shutil.which("gst-launch-1.0"):
+        return False
+    return subprocess.run(["gst-inspect-1.0", "mppvideodec"], capture_output=True).returncode == 0
+
+
+def mpp_frames(src: str, H: int, W: int):
+    """Decode with the RK3566's video decoder (VPU, via GStreamer mppvideodec), which also scales the frame to the
+    model's letterbox size and converts it to BGR in hardware (RGA): the CPU never touches full-size pixels.
+
+    Returns (frame iterator, fps, (nh, nw)); the iterator yields (bgr (nh, nw, 3), h, w, None) with h, w the size
+    of the original frame. Files and RTSP streams with H.264 / H.265 only; raises ValueError for anything else.
+    """
+    import fcntl
+    import subprocess
+
+    import av
+
+    from packet_counter.rk_yolox import letterbox_ratio
+    rtsp = src.startswith("rtsp")
+    if "://" in src and not rtsp or src.startswith("/dev/video"):
+        raise ValueError("only files and RTSP streams")
+    probe = av.open(src, options={"rtsp_transport": "tcp"} if rtsp else {}, timeout=(10, 10) if rtsp else None)
+    try:
+        s = probe.streams.video[0]
+        codec, h, w = s.codec_context.name, s.codec_context.height, s.codec_context.width
+        fps = float(s.average_rate or s.guessed_rate or 30)
+    finally:
+        probe.close()
+    if codec not in ("h264", "hevc"):
+        raise ValueError(f"codec {codec}")
+    r = letterbox_ratio((h, w), (H, W))
+    nh, nw = int(h * r) // 4 * 4, int(w * r) // 2 * 2  # the same size Letterbox.into_i420 uses
+    c = "264" if codec == "h264" else "265"
+    if rtsp:
+        head = ["rtspsrc", f"location={src}", "protocols=tcp", "latency=100", "!", f"rtph{c}depay", "!", f"h{c}parse"]
+        tail = ["!", "queue", "max-size-buffers=3", "leaky=downstream"]  # if counting falls behind, drop old frames
+    else:
+        head, tail = ["filesrc", f"location={src}", "!", "parsebin"], []
+    # Frames go through a pipe of their own (not stdout: the RGA library prints its version there).
+    rfd, wfd = os.pipe()
+    cmd = ["gst-launch-1.0", "-q", *head, "!", "mppvideodec", f"width={nw}", f"height={nh}", "format=BGR",
+           *tail, "!", "fdsink", f"fd={wfd}", "sync=false"]
+    parent = os.getpid()
+    proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, pass_fds=(wfd,), preexec_fn=lambda: die_with_parent(parent))
+    os.close(wfd)
+    try:
+        fcntl.fcntl(rfd, 1031, 1 << 20)  # F_SETPIPE_SZ: 1 MB pipe, fewer wake-ups per frame
+    except OSError:
+        pass
+    pipe = os.fdopen(rfd, "rb", buffering=0)
+    stride = (nw * 3 + 3) // 4 * 4  # GStreamer pads each row of a raw RGB/BGR frame to a multiple of 4 bytes
+
+    def gen():
+        raw = np.empty((nh, stride), np.uint8)
+        mv, size, n = memoryview(raw).cast("B"), nh * stride, 0
+        frame = raw[:, : nw * 3].reshape(nh, nw, 3)
+        try:
+            while True:
+                got = 0
+                while got < size:
+                    k = pipe.readinto(mv[got:])
+                    if not k:
+                        if n == 0:
+                            raise RuntimeError(f"the hardware decoder gave no frames (gst-launch exit {proc.wait()})")
+                        return
+                    got += k
+                n += 1
+                yield frame, h, w, None
+        finally:
+            proc.kill()
+            proc.wait()
+            pipe.close()
+    return gen(), fps, (nh, nw)
+
+
 class LagMeter:
     """How far behind real time the newest frame of a live source is (s).
 
@@ -146,11 +226,29 @@ def reader_proc_pyav(args, shm, H, W, free_slots, q_in, info):
     pin(args, "reader")
     cv2.setNumThreads(args.cv_threads)
     lb = Letterbox(H, W, np.ndarray((N_SLOTS, H, W, 3), np.uint8, buffer=shm.buf))
-    try:
-        frames, fps = pyav_frames(args.source)
-    except Exception as e:  # unreachable camera, bad link, unreadable file
-        info.put(("error", f"cannot open the video source: {e}"))
-        return
+    prescaled = None  # (nh, nw) when the hardware decoder delivers letterboxed BGR frames
+    frames = None
+    if args.decoder in ("auto", "mpp") and mpp_available():
+        try:
+            frames, fps, prescaled = mpp_frames(args.source, H, W)
+            first = next(frames)  # fall back to software decoding if the hardware path cannot start
+            frames = itertools.chain([first], frames)
+            print(f"video decoder: hardware (Rockchip VPU), {first[2]}x{first[1]} -> {prescaled[1]}x{prescaled[0]}",
+                  flush=True)
+        except (ValueError, RuntimeError, OSError, StopIteration) as e:
+            print(f"video decoder: hardware not used ({e}); using software decoding", flush=True)
+            frames, prescaled = None, None
+        except Exception as e:  # unreachable camera, bad link, unreadable file
+            info.put(("error", f"cannot open the video source: {e}"))
+            return
+    elif args.decoder == "mpp":
+        print("video decoder: hardware decoder not installed; using software decoding", flush=True)
+    if frames is None:
+        try:
+            frames, fps = pyav_frames(args.source)
+        except Exception as e:  # unreachable camera, bad link, unreadable file
+            info.put(("error", f"cannot open the video source: {e}"))
+            return
     info.put(fps)
     live = "://" in args.source or args.source.startswith("/dev/video")
     pace = args.realtime and not live
@@ -189,7 +287,10 @@ def reader_proc_pyav(args, shm, H, W, free_slots, q_in, info):
                 i += 1
                 continue
         k = free_slots.get()
-        lb.into_i420(yuv, h, w, k)
+        if prescaled:
+            lb.buffers[k, :prescaled[0], :prescaled[1]] = yuv  # already letterboxed BGR from the hardware
+        else:
+            lb.into_i420(yuv, h, w, k)
         busy += time.perf_counter() - s
         q_in.put((i, k, (h, w), time.perf_counter(), lag, skipped))
         i += 1
@@ -450,8 +551,9 @@ def main():
     ap.add_argument("--first-bag-id", type=int, default=1, help="number of the first bag (continue after a reconnect)")
     ap.add_argument("--max-lag", type=float, default=5.0,
                     help="live sources: end the run (exit code 4) when frames stay this many seconds behind")
-    ap.add_argument("--decoder", choices=["pyav", "opencv"], default="pyav",
-                    help="pyav: shrink in YUV before colour conversion (faster); opencv: cv2.VideoCapture")
+    ap.add_argument("--decoder", choices=["auto", "mpp", "pyav", "opencv"], default="auto",
+                    help="auto: the RK3566 hardware decoder when installed (files and RTSP, H.264/H.265), else pyav; "
+                         "mpp: hardware; pyav: software, shrinks in YUV before colour conversion; opencv: cv2")
     args = ap.parse_args()
     args.main_pid = os.getpid()
     if args.rs232_test:
@@ -477,7 +579,7 @@ def main():
         for k in range(N_SLOTS):
             free_slots.put(k)
         # start the children before the NPU runtime is created in this process
-        reader = ctx.Process(target=reader_proc_pyav if args.decoder == "pyav" else reader_proc, name="reader",
+        reader = ctx.Process(target=reader_proc if args.decoder == "opencv" else reader_proc_pyav, name="reader",
                              args=(args, shm, H, W, free_slots, q_in, info), daemon=True)
         reader.start()
         fps = qget(info, reader)
