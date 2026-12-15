@@ -1,0 +1,5 @@
+# Runtime only: run the OpenVINO models (no PyTorch needed)
+openvino==2026.5.1        # Apache-2.0
+numpy>=1.26               # BSD-3
+opencv-python==5.1.0.95   # Apache-2.0
+# Optional: ffmpeg on PATH for decoding 10-bit HDR phone videos the same way as training.

@@ -1,0 +1,189 @@
+# IndusOpticAI by Panache IoT: biscuit packet counter
+
+Counts the packets in every bag on a conveyor from a camera, checks that each bag holds the expected
+number (30 = 3 columns x 10 rows, configurable), and drives a green (OK) or red (reject) light over RS232.
+
+It runs on a **KickPi TX6S (Rockchip RK3566)** board with the model on the board's NPU, and has a
+browser UI for choosing the video source and watching the results live.
+
+Everything is licensed for commercial use: YOLOX (Megvii, Apache-2.0), RKNN runtime, OpenCV, PyAV,
+NumPy, Node.js. No Ultralytics / AGPL code.
+
+> Model files, videos and training data are **not in this repository**. See [Models](#models).
+
+## How it works
+
+```
+camera / video -> [reader]  decode + letterbox into shared memory
+               -> [NPU]     YOLOX-Nano INT8 (416x256) finds every packet
+               -> [post]    group packets into bags by empty belt gaps -> track each bag (IoU)
+                            -> while a bag is fully in view, record its count per frame
+                            -> when it starts to leave: vote -> OK / SHORT / OVER / CHECK
+                            -> RS232 pulse + CSV row + UI event
+```
+
+The three stages are separate processes, so decoding, inference and counting overlap. On the sample
+video the board runs at about **61 fps**; a live camera runs at the camera's own rate (30 fps).
+
+### The decision for each bag
+
+Every bag is seen in roughly 40-50 frames. Each frame gives a count, and the bag is decided by vote:
+
+| Result | When | Light |
+|---|---|---|
+| `OK` | the most common count equals the expected count (30) and the vote is decided | green |
+| `SHORT` / `OVER` | the decided count is below / above 30 | red |
+| `CHECK` | the frames disagree too much, or the bag was seen in fewer than 3 frames | red |
+
+A vote is decided when the most common count has **at least 60%** of the frames, or when it has at
+least 50%, is not tied, and at least 90% of frames are within +-1 of it. The second rule exists because
+single frames often flicker by one packet (a half-hidden packet scored just under the threshold, or a
+weak box on the overlap of two packets); without it about 5% of full bags were flagged CHECK on a
+re-compressed RTSP stream. All limits are in `CountConfig` in `packet_counter/counter.py`.
+
+### RS232 lights
+
+A USB-RS232 adapter (Prolific PL2303) drives the lights through its control lines:
+
+| Signal | DB9 pin | Meaning | Pulse |
+|---|---|---|---|
+| RTS | 7 | OK (green) | 100 ms |
+| DTR | 4 | reject: SHORT / OVER / CHECK (red) | 1200 ms |
+| GND | 5 | ground | |
+
+Pulses are at least 200 ms apart. If the adapter drops off the USB bus, the pulse is logged and the
+port is reopened before the next one. Test the wiring with `./py.sh rk_count.py --rs232-test`.
+
+## Web UI
+
+`ui/server.js` uses Node.js built-in modules only (no `npm install`). Open `http://<board-ip>:8080`.
+
+- **Sources:** upload a video, pick an uploaded video, an RTSP/HTTP stream link, or the sample video
+- **Options:** packets per bag, play files at real speed, RS232 lights on/off
+- **Live view:** annotated video (MJPEG), totals, a table of every bag, the run log, CSV download
+- Stream passwords are masked in the page.
+
+It starts `rk_count.py --events --view-fd 3` and relays its output to the browser:
+
+| Route | Purpose |
+|---|---|
+| `GET /` | the page |
+| `GET /api/state` | current run: status, source, latest stats |
+| `GET /api/files` | uploaded videos |
+| `POST /api/start`, `POST /api/stop` | start / stop a run |
+| `GET /api/events` | live events (server-sent events) |
+| `GET /stream.mjpg` | annotated video |
+| `GET /api/csv` | the current run's CSV |
+
+Each run writes `results/run_<UTC date>_<time>.csv` on the board.
+
+## Running on the board
+
+Board: Ubuntu 24.04 aarch64, Python 3 with packages unpacked in `site/` (the board has no internet),
+Node.js v24 at `/usr/local/bin/node`. Install folder: `/root/packetcounter`.
+
+```sh
+./py.sh rk_count.py                                     # sample video
+./py.sh rk_count.py --source rtsp://<camera>/stream      # IP camera
+./py.sh rk_count.py --source 0                          # USB camera
+./py.sh rk_count.py --rs232-test --test-pause 2.5       # flash OK then reject, 3 times
+./py.sh rk_count.py --help                              # all options
+```
+
+Main options: `--expected 30`, `--conf 0.45`, `--serial auto|none|/dev/ttyUSB0`, `--ok-pin 7`,
+`--reject-pin 4`, `--ok-ms 100`, `--reject-ms 1200`, `--gap-ms 200`, `--csv <file>`, `--realtime`.
+
+The UI as a service that starts on boot and restarts if it stops:
+
+```sh
+cp board/indusoptic-ui.service /etc/systemd/system/
+systemctl daemon-reload && systemctl enable --now indusoptic-ui
+journalctl -u indusoptic-ui -f
+```
+
+`board/` also has `py.sh` (Python launcher), `README.txt` (the board's own notes) and `usb_io_test.py`
+(manual DTR/RTS test with pyserial).
+
+## Models
+
+Not included in the repository. The board expects:
+
+```
+models/rknn/packet_yolox_nano_416x256_one_int8_mmse_rk3566.rknn
+```
+
+| Model | Size | Notes |
+|---|---|---|
+| YOLOX-Nano 416x256, INT8 (MMSE) | 2.5 MiB | **Production.** About 20 ms per frame on the RK3566 NPU |
+| YOLOX-Nano, packet + group (test) | | Tray line, 2 classes. Not deployed |
+| YOLOX-S / Tiny, RF-DETR | | Compared during development; see results below |
+
+INT8 needs **MMSE calibration**: YOLOX-Nano's depthwise layers lose a third of their recall with the
+default calibration.
+
+On the RK3566 (sample video, 9 bags of 30):
+
+| Model | NPU ms / frame | F1 | Bags |
+|---|---|---|---|
+| **YOLOX-Nano 416 INT8 (MMSE)** | **19.7** | 0.962 | all 30 |
+| YOLOX-Tiny 416 INT8 | 25.0 | 0.960 | 2 bags at 31 |
+| YOLOX-S 640 INT8 | 67.9 | 0.965 | 1 bag at 31 |
+| RF-DETR Nano 384 (CPU + NPU) | 1335 | 0.946 | too slow |
+
+RF-DETR cannot run fully on this NPU; YOLOX is all convolutions and runs entirely on it.
+
+## Training
+
+On a PC with an NVIDIA GPU. Labels are generated automatically, not drawn by hand:
+
+1. **Auto-label** frames with a larger detector (`training/tools/autolabel.py`), then **fuse** them across
+   neighbouring frames (`training/tools/fuse_labels.py`): packets ride the belt, so each box is shifted into
+   the next frames by the measured motion and kept only if most frames agree.
+2. **Build** the COCO dataset (`training/tools/build_dataset.py`, `training/yolox/prepare_dataset.py`),
+   split by time so near-identical frames don't leak into the test set.
+3. **Train** YOLOX from COCO weights: `training/yolox/train.ps1 nano` (experiments in `training/yolox/exps/`).
+   Needs the [YOLOX](https://github.com/Megvii-BaseDetection/YOLOX) code in `training/third_party/YOLOX`
+   and its COCO weights in `training/third_party/yolox_weights/`.
+4. **Export** to ONNX: `training/yolox/export_yolox.py --npu-size 416x256`.
+5. **Convert** for the NPU on x86-64 Linux / WSL with rknn-toolkit2:
+   `training/yolox/convert_rknn_yolox.py --algo mmse --dtypes int8 ...`
+
+### Tray line (experimental, not deployed)
+
+A second line carries open trays of 30 packets. `training/tray_test/` holds the tools for a 2-class model
+(**packet** + **group**), trained on the bag frames plus frames from three tray videos, with a YOLOX-S
+teacher used to re-label the tray frames:
+
+| Video | Groups | OK | Flagged |
+|---|---|---|---|
+| Tray, held-out video | 11 | 10 | 1 (a hidden packet missed) |
+| Tray, training videos | 76 | 75 | 1 |
+| Bag sample | 9 | 8 | 1 |
+
+`training/tray_test/count_test.py` runs a model on a video and reports per-group counts.
+
+## PC version (earlier)
+
+`count_packets.py`, `benchmark.py`, `run_counter.bat` and `setup_runtime.bat` are the first version,
+for a Windows PC with OpenVINO on the CPU (`requirements-runtime.txt`). Same counting logic.
+
+## Folder layout
+
+```
+rk_count.py           the board app (reader / NPU / post processes, RS232, CSV, UI events)
+packet_counter/       counter.py (grouping, tracking, voting), rk_yolox.py (NPU model + decoding),
+                      rs232.py (light pulses), detector.py (OpenVINO / PyTorch, PC version)
+ui/                   server.js + public/index.html (web UI)
+board/                py.sh, systemd unit, board README, manual I/O test
+training/             tools/ (labelling, dataset, export), yolox/ (training, export, RKNN conversion),
+                      tray_test/ (packet + group model tools)
+rknn_bench.py         NPU speed test on the board
+count_packets.py, benchmark.py, speed_test.py    PC version and benchmarks
+```
+
+## Known issues
+
+- **USB-RS232 adapter drops** ("disabled by hub (EMI?)" in `dmesg`) about every 6 minutes near the
+  lamps. A pulse can be lost when it happens. Use a shielded cable, a ferrite on the USB lead, flyback
+  diodes on the relay coils, and a separate supply for the lamps.
+- **A stream that stops ends the run.** There is no automatic reconnect: start a new run from the UI.

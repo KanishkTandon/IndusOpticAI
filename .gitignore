@@ -1,0 +1,34 @@
+# Data, footage and weights stay out of the repo (factory video/images, trained models)
+*.mp4
+*.avi
+*.mkv
+*.jpg
+*.jpeg
+*.png
+*.pth
+*.pt
+*.onnx
+*.rknn
+*.bin
+*.xml
+models/
+sample/
+uploads/
+results/
+training/dataset/
+training/yolox_data*/
+training/labels/
+training/runs/
+training/logs/
+training/third_party/
+training/tray_test/labels/
+training/tray_test/results/
+# Python / Node / editor clutter
+__pycache__/
+*.pyc
+.venv/
+node_modules/
+.vscode/
+.idea/
+logs/
+*.csv

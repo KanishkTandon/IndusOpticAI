@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IndusOpticAI · Packet Counter</title>
+<style>
+  :root {
+    --bg: #f4f5f7; --card: #fff; --line: #e2e4e9; --text: #1d2330; --muted: #6b7280;
+    --accent: #27479a; --brand-orange: #f0821e; --ok: #15803d; --ok-bg: #e7f6ec; --bad: #c62828; --bad-bg: #fdecec; --warn: #b45309;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
+  header { display: flex; align-items: center; gap: 12px; padding: 12px 20px; background: var(--card); border-bottom: 1px solid var(--line); }
+  header { border-top: 3px solid var(--brand-orange); }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .brand img { height: 30px; display: block; }
+  .wordmark { font-weight: 700; font-size: 18px; letter-spacing: .01em; white-space: nowrap; }
+  .wordmark .p { color: var(--accent); } .wordmark .i { color: var(--brand-orange); }
+  .sep { width: 1px; height: 26px; background: var(--line); }
+  header h1 { font-size: 18px; margin: 0; font-weight: 700; color: var(--text); line-height: 1.1; }
+  header h1 small { display: block; font-size: 12px; font-weight: 500; color: var(--muted); }
+  header h1 .ai { color: var(--brand-orange); }
+  .pill { padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: #eef0f3; color: var(--muted); }
+  .pill.running, .pill.starting { background: #e5edff; color: var(--accent); }
+  .pill.finished { background: var(--ok-bg); color: var(--ok); }
+  .pill.error { background: var(--bad-bg); color: var(--bad); }
+  header .src { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  main { display: grid; grid-template-columns: minmax(280px, 460px) minmax(320px, 1fr); gap: 16px; padding: 16px 20px; align-items: start; }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+  .card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 0 10px; font-weight: 600; }
+  .stack { display: grid; gap: 16px; }
+
+  .video { position: relative; aspect-ratio: 9 / 16; max-height: calc(100vh - 150px); margin: 0 auto; background: #111; border-radius: 8px; overflow: hidden; }
+  .video img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .video .empty { position: absolute; inset: 0; display: grid; place-items: center; color: #9aa0aa; text-align: center; padding: 20px; }
+  .vstats { display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; margin-top: 8px; font-variant-numeric: tabular-nums; }
+
+  .tabs { display: flex; gap: 4px; background: #eef0f3; padding: 3px; border-radius: 8px; margin-bottom: 12px; }
+  .tabs button { flex: 1; border: 0; background: transparent; padding: 7px 6px; border-radius: 6px; font: inherit; color: var(--muted); cursor: pointer; }
+  .tabs button.active { background: var(--card); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+  .panel { display: none; } .panel.active { display: block; }
+  input[type=text], input[type=number] { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; font: inherit; }
+  input[type=number] { width: 90px; }
+  .drop { border: 1.5px dashed #c5c9d2; border-radius: 8px; padding: 16px; text-align: center; color: var(--muted); cursor: pointer; }
+  .drop.over { border-color: var(--accent); background: #f2f6ff; }
+  .progress { height: 6px; background: #eef0f3; border-radius: 3px; overflow: hidden; margin-top: 10px; display: none; }
+  .progress div { height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+  .files { max-height: 180px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; }
+  .files label { display: flex; gap: 8px; align-items: center; padding: 7px 10px; border-bottom: 1px solid var(--line); cursor: pointer; }
+  .files label:last-child { border-bottom: 0; }
+  .files .meta { margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .hint { color: var(--muted); font-size: 12px; margin-top: 6px; }
+  .opts { display: flex; flex-wrap: wrap; gap: 10px 20px; align-items: center; margin: 14px 0 12px; }
+  .opts label { display: flex; gap: 6px; align-items: center; }
+  .actions { display: flex; gap: 8px; }
+  .btn { border: 1px solid var(--line); background: var(--card); padding: 8px 16px; border-radius: 6px; font: inherit; font-weight: 600; cursor: pointer; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .msg { margin-top: 10px; font-size: 13px; color: var(--bad); min-height: 1em; }
+
+  .totals { display: grid; grid-template-columns: repeat(3, 1fr) 1.2fr; gap: 10px; align-items: stretch; }
+  .tot { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+  .tot b { display: block; font-size: 26px; font-variant-numeric: tabular-nums; line-height: 1.2; }
+  .tot span { color: var(--muted); font-size: 12px; }
+  .tot.ok b { color: var(--ok); } .tot.bad b { color: var(--bad); }
+  .signal { border-radius: 8px; display: grid; place-items: center; text-align: center; font-weight: 650; background: #eef0f3; color: var(--muted); transition: background .15s, color .15s; padding: 6px; }
+  .signal.ok { background: var(--ok); color: #fff; } .signal.bad { background: var(--bad); color: #fff; }
+
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); }
+  th { font-size: 12px; color: var(--muted); font-weight: 600; }
+  .tablewrap { max-height: 320px; overflow: auto; }
+  .badge { padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 650; }
+  .badge.ok { background: var(--ok-bg); color: var(--ok); } .badge.bad { background: var(--bad-bg); color: var(--bad); }
+  .row-new { animation: flash 1.2s ease-out; } @keyframes flash { from { background: #fff7d6; } to { background: transparent; } }
+  .head { display: flex; justify-content: space-between; align-items: baseline; }
+  .head a { font-size: 13px; color: var(--accent); }
+  details summary { cursor: pointer; color: var(--muted); }
+  pre { margin: 8px 0 0; max-height: 200px; overflow: auto; background: #0f1320; color: #cfd6e4; padding: 10px; border-radius: 6px; font-size: 12px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <img id="logo" src="/logo.png" alt="Panache IoT" hidden onload="this.hidden=false;document.getElementById('wordmark').hidden=true">
+    <span id="wordmark" class="wordmark"><span class="p">Panache</span> <span class="i">IoT</span></span>
+    <span class="sep"></span>
+    <h1>IndusOptic<span class="ai">AI</span><small>Packet counting · RK3566</small></h1>
+  </div>
+  <span id="pill" class="pill">Idle</span>
+  <span id="srcLabel" class="src"></span>
+</header>
+
+<main>
+  <section class="card">
+    <div class="video">
+      <img id="video" alt="Live video with counted packets" hidden>
+      <div id="empty" class="empty">Choose a video or stream and press Start</div>
+    </div>
+    <div class="vstats"><span id="fps">– fps</span><span id="visible">– packets in view</span><span id="frame">frame –</span></div>
+  </section>
+
+  <div class="stack">
+    <section class="card">
+      <h2>Source</h2>
+      <div class="tabs" role="tablist">
+        <button data-tab="upload" class="active">Upload video</button>
+        <button data-tab="file">Uploaded videos</button>
+        <button data-tab="stream">RTSP stream</button>
+        <button data-tab="sample">Sample</button>
+      </div>
+
+      <div class="panel active" data-panel="upload">
+        <div id="drop" class="drop">Drop a video file here or <u>choose a file</u><br>
+          <span class="hint">MP4, MOV, MKV, AVI, TS, WEBM · up to 4 GB</span></div>
+        <input id="fileInput" type="file" accept="video/*,.mkv,.ts,.h264,.h265" hidden>
+        <div class="progress" id="progress"><div></div></div>
+        <div class="hint" id="uploadInfo"></div>
+      </div>
+
+      <div class="panel" data-panel="file">
+        <div class="files" id="files"><div class="hint" style="padding:10px">No uploaded videos yet.</div></div>
+      </div>
+
+      <div class="panel" data-panel="stream">
+        <input id="streamUrl" type="text" placeholder="rtsp://user:password@192.168.3.150:554/stream1" autocomplete="off">
+        <div class="hint">IP camera link (RTSP, RTMP or HTTP). The camera must be reachable from the board.</div>
+      </div>
+
+      <div class="panel" data-panel="sample">
+        <div class="hint" style="margin:0">Built-in conveyor sample video (about 48 s, 9 bags of 30 packets).</div>
+      </div>
+
+      <div class="opts">
+        <label>Packets per bag <input id="expected" type="number" min="1" max="500" value="30"></label>
+        <label><input id="realtime" type="checkbox" checked> Play files at real speed</label>
+        <label><input id="pulses" type="checkbox" checked> Send RS232 signals (lights)</label>
+      </div>
+      <div class="actions">
+        <button id="start" class="btn primary">Start</button>
+        <button id="stop" class="btn" disabled>Stop</button>
+      </div>
+      <div class="msg" id="msg"></div>
+    </section>
+
+    <section class="card">
+      <h2>Results</h2>
+      <div class="totals">
+        <div class="tot"><b id="nBags">0</b><span>bags</span></div>
+        <div class="tot ok"><b id="nOk">0</b><span>OK</span></div>
+        <div class="tot bad"><b id="nBad">0</b><span>reject</span></div>
+        <div id="signal" class="signal">Waiting for a bag</div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="head"><h2>Bags</h2><a id="csv" href="/api/csv" hidden>Download CSV</a></div>
+      <div class="tablewrap">
+        <table>
+          <thead><tr><th>Bag</th><th>Time</th><th>Packets</th><th>Result</th><th>Frames</th><th>Signal</th></tr></thead>
+          <tbody id="bags"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card">
+      <details><summary>Log</summary><pre id="log"></pre></details>
+    </section>
+  </div>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let tab = 'upload', selectedFile = null, uploadedFile = null, state = { status: 'idle' }, signalTimer = null;
+const STATUS_TEXT = { idle: 'Idle', starting: 'Starting…', running: 'Running', finished: 'Finished', stopped: 'Stopped', error: 'Error' };
+
+// ---------- tabs
+document.querySelectorAll('.tabs button').forEach((b) => b.onclick = () => {
+  tab = b.dataset.tab;
+  document.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('active', x === b));
+  document.querySelectorAll('.panel').forEach((p) => p.classList.toggle('active', p.dataset.panel === tab));
+  if (tab === 'file') loadFiles();
+});
+
+// ---------- uploads
+const drop = $('drop'), fileInput = $('fileInput');
+drop.onclick = () => fileInput.click();
+fileInput.onchange = () => fileInput.files[0] && upload(fileInput.files[0]);
+drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('over'); };
+drop.ondragleave = () => drop.classList.remove('over');
+drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove('over'); e.dataTransfer.files[0] && upload(e.dataTransfer.files[0]); };
+
+function mb(n) { return (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + ' MB'; }
+
+function upload(file) {
+  const bar = $('progress'), info = $('uploadInfo');
+  bar.style.display = 'block'; bar.firstElementChild.style.width = '0';
+  info.textContent = `Uploading ${file.name} (${mb(file.size)})…`;
+  const xhr = new XMLHttpRequest();
+  xhr.open('PUT', '/api/upload?name=' + encodeURIComponent(file.name));
+  xhr.upload.onprogress = (e) => { if (e.lengthComputable) bar.firstElementChild.style.width = (100 * e.loaded / e.total) + '%'; };
+  xhr.onload = () => {
+    const res = JSON.parse(xhr.responseText || '{}');
+    if (xhr.status !== 200) { info.textContent = 'Upload failed: ' + (res.error || xhr.status); return; }
+    selectedFile = uploadedFile = res.name;
+    info.textContent = `Uploaded ${res.name} (${mb(res.size)}). Press Start to count it.`;
+    loadFiles();
+  };
+  xhr.onerror = () => { info.textContent = 'Upload failed: connection lost'; };
+  xhr.send(file);
+}
+
+async function loadFiles() {
+  const { files } = await (await fetch('/api/files')).json();
+  const box = $('files');
+  if (!files.length) { box.innerHTML = '<div class="hint" style="padding:10px">No uploaded videos yet.</div>'; return; }
+  if (!selectedFile || !files.some((f) => f.name === selectedFile)) selectedFile = files[0].name;
+  box.innerHTML = '';
+  for (const f of files) {
+    const l = document.createElement('label');
+    const r = document.createElement('input');
+    r.type = 'radio'; r.name = 'file'; r.checked = f.name === selectedFile;
+    r.onchange = () => { selectedFile = f.name; };
+    const n = document.createElement('span'); n.textContent = f.name;
+    const m = document.createElement('span'); m.className = 'meta';
+    m.textContent = `${mb(f.size)} · ${new Date(f.mtime).toLocaleString()}`;
+    l.append(r, n, m); box.append(l);
+  }
+}
+
+// ---------- start / stop
+function sourceFromTab() {
+  if (tab === 'upload') return { kind: 'file', value: uploadedFile };
+  if (tab === 'file') return { kind: 'file', value: selectedFile };
+  if (tab === 'stream') return { kind: 'stream', value: $('streamUrl').value };
+  return { kind: 'sample' };
+}
+
+$('start').onclick = async () => {
+  $('msg').textContent = '';
+  const src = sourceFromTab();
+  if (src.kind === 'file' && !src.value) { $('msg').textContent = tab === 'upload' ? 'Upload a video first.' : 'Choose a video first.'; return; }
+  $('start').disabled = true;
+  const res = await fetch('/api/start', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...src, expected: $('expected').value, realtime: $('realtime').checked, pulses: $('pulses').checked }) });
+  const body = await res.json();
+  if (!res.ok) { $('msg').textContent = body.error || 'Could not start'; $('start').disabled = false; return; }
+  resetResults();
+  reloadVideo();
+};
+
+$('stop').onclick = async () => { $('stop').disabled = true; await fetch('/api/stop', { method: 'POST' }); };
+
+function reloadVideo() { $('video').src = '/stream.mjpg?t=' + Date.now(); }
+$('video').onload = () => { $('video').hidden = false; $('empty').style.display = 'none'; };
+
+// ---------- results
+function resetResults() { $('bags').innerHTML = ''; ['nBags', 'nOk', 'nBad'].forEach((id) => $(id).textContent = '0'); setSignal(null); }
+
+function isOk(b) { return b.pulse === 'ok'; }
+
+function addBag(b, fresh) {
+  const tr = document.createElement('tr');
+  if (fresh) tr.className = 'row-new';
+  const cells = [b.bag_id, fmtTime(b.time_s), b.packet_count, null, b.frames_counted,
+                 isOk(b) ? 'Green' : 'Red'];
+  cells.forEach((c, i) => {
+    const td = document.createElement('td');
+    if (i === 3) { const s = document.createElement('span'); s.className = 'badge ' + (isOk(b) ? 'ok' : 'bad'); s.textContent = b.status; td.append(s); }
+    else td.textContent = c;
+    tr.append(td);
+  });
+  $('bags').prepend(tr);
+  $('nBags').textContent = +$('nBags').textContent + 1;
+  const k = isOk(b) ? 'nOk' : 'nBad'; $(k).textContent = +$(k).textContent + 1;
+  if (fresh) setSignal(b);
+}
+
+function setSignal(b) {
+  const s = $('signal');
+  clearTimeout(signalTimer);
+  if (!b) { s.className = 'signal'; s.textContent = 'Waiting for a bag'; return; }
+  s.className = 'signal ' + (isOk(b) ? 'ok' : 'bad');
+  s.textContent = `Bag ${b.bag_id}: ${b.packet_count} · ${isOk(b) ? 'OK' : b.status}`;
+  signalTimer = setTimeout(() => { s.className = 'signal'; }, isOk(b) ? 1500 : 3000);
+}
+
+function fmtTime(s) { const m = Math.floor(s / 60); return `${m}:${(s % 60).toFixed(1).padStart(4, '0')}`; }
+
+function applyState(st) {
+  state = st;
+  const status = st.status || 'idle';
+  $('pill').className = 'pill ' + status;
+  $('pill').textContent = STATUS_TEXT[status] || status;
+  $('srcLabel').textContent = st.label ? '· ' + st.label : '';
+  const active = status === 'running' || status === 'starting';
+  $('start').disabled = active;
+  $('stop').disabled = !active;
+  $('csv').hidden = !st.csv;
+  if (status === 'error' && st.error) $('msg').textContent = st.error;
+  if (status === 'finished' && st.summary) $('msg').textContent = '';
+}
+
+// ---------- live events
+function connect() {
+  const es = new EventSource('/api/events');
+  es.addEventListener('state', (e) => {
+    const st = JSON.parse(e.data);
+    const firstLoad = state.startedAt !== st.startedAt;
+    applyState(st);
+    if (firstLoad && st.bags) { resetResults(); st.bags.forEach((b) => addBag(b, false)); if (st.status !== 'idle') reloadVideo(); }
+  });
+  es.addEventListener('stats', (e) => {
+    const s = JSON.parse(e.data);
+    $('fps').textContent = s.fps + ' fps';
+    $('visible').textContent = s.packets_visible + ' packets in view';
+    $('frame').textContent = 'frame ' + s.frame;
+  });
+  es.addEventListener('bag', (e) => addBag(JSON.parse(e.data), true));
+  es.addEventListener('log', (e) => {
+    const pre = $('log');
+    pre.textContent += JSON.parse(e.data).line + '\n';
+    if (pre.textContent.length > 40000) pre.textContent = pre.textContent.slice(-30000);
+    pre.scrollTop = pre.scrollHeight;
+  });
+  es.onerror = () => { $('pill').textContent = 'Reconnecting…'; };
+}
+connect();
+loadFiles();
+</script>
+</body>
+</html>

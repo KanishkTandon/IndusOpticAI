@@ -1,0 +1,9 @@
+﻿# Training / export environment (GPU). Install PyTorch with CUDA first:
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+rfdetr[train,onnx,openvino]==1.13.1   # Apache-2.0 (Nano/Small/Medium/Base models)
+nncf==3.5.0                           # Apache-2.0, INT8 quantization
+openvino==2026.5.1                    # Apache-2.0
+transformers==5.27.0                  # Apache-2.0 (OWLv2, auto-labelling only)
+supervision==0.33.1                   # MIT
+opencv-python==5.1.0.95               # Apache-2.0
+scipy
