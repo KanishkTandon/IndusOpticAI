@@ -1,9 +1,20 @@
-﻿# Training / export environment (GPU). Install PyTorch with CUDA first:
-#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
-rfdetr[train,onnx,openvino]==1.13.1   # Apache-2.0 (Nano/Small/Medium/Base models)
-nncf==3.5.0                           # Apache-2.0, INT8 quantization
-openvino==2026.5.1                    # Apache-2.0
-transformers==5.27.0                  # Apache-2.0 (OWLv2, auto-labelling only)
-supervision==0.33.1                   # MIT
-opencv-python==5.1.0.95               # Apache-2.0
-scipy
+# YOLOX training and ONNX export (Windows or Linux PC with an NVIDIA GPU). Python 3.11.
+# Install PyTorch with CUDA first:
+#   pip install torch==2.11.0 torchvision==0.26.0 --index-url https://download.pytorch.org/whl/cu128
+# YOLOX itself is not on PyPI in a usable version: clone it into training/third_party/YOLOX
+#   git clone https://github.com/Megvii-BaseDetection/YOLOX training/third_party/YOLOX   (Apache-2.0, 0.3.0)
+# and put its COCO weights (yolox_nano.pth, yolox_tiny.pth, yolox_s.pth) in training/third_party/yolox_weights/.
+numpy==2.4.6
+opencv-python==5.1.0.95          # Apache-2.0
+loguru==0.8.0
+tqdm==4.70.1
+tabulate==0.10.0
+thop==0.1.1.post2209072238
+ninja==1.13.2
+psutil==7.2.2
+tensorboard==2.22.0
+pycocotools==2.0.11              # COCO evaluation
+onnx==1.23.2                     # export
+onnxruntime==1.32.0              # checking exported models
+av==18.1.1                       # reading the conveyor videos (tray tools)
+scipy==1.17.1                    # label fusion

@@ -6,7 +6,7 @@ Examples:
   python count_packets.py --source sample\\sample.mp4                       # OpenVINO INT8 on CPU
   python count_packets.py --source sample\\sample.mp4 --precision fp32
   python count_packets.py --source 0 --show                                  # live camera 0
-  python count_packets.py --source video.mp4 --backend pytorch        # needs requirements-training.txt
+  python count_packets.py --source video.mp4 --backend pytorch        # needs rfdetr (see requirements-pc.txt)
 
 Outputs (in --out): annotated.mp4 and bag_counts.csv (one row per bag).
 """

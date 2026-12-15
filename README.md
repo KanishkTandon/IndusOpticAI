@@ -79,8 +79,8 @@ Each run writes `results/run_<UTC date>_<time>.csv` on the board.
 
 ## Running on the board
 
-Board: Ubuntu 24.04 aarch64, Python 3 with packages unpacked in `site/` (the board has no internet),
-Node.js v24 at `/usr/local/bin/node`. Install folder: `/root/packetcounter`.
+Board: Ubuntu 24.04 aarch64, Python 3.12 with the packages in `requirements-board.txt` unpacked in `site/`
+(the board has no internet), Node.js v24 at `/usr/local/bin/node`. Install folder: `/root/packetcounter`.
 
 ```sh
 ./py.sh rk_count.py                                     # sample video
@@ -134,7 +134,7 @@ RF-DETR cannot run fully on this NPU; YOLOX is all convolutions and runs entirel
 
 ## Training
 
-On a PC with an NVIDIA GPU. Labels are generated automatically, not drawn by hand:
+On a PC with an NVIDIA GPU (`requirements-training.txt`). Labels are generated automatically, not drawn by hand:
 
 1. **Auto-label** frames with a larger detector (`training/tools/autolabel.py`), then **fuse** them across
    neighbouring frames (`training/tools/fuse_labels.py`): packets ride the belt, so each box is shifted into
@@ -145,7 +145,7 @@ On a PC with an NVIDIA GPU. Labels are generated automatically, not drawn by han
    Needs the [YOLOX](https://github.com/Megvii-BaseDetection/YOLOX) code in `training/third_party/YOLOX`
    and its COCO weights in `training/third_party/yolox_weights/`.
 4. **Export** to ONNX: `training/yolox/export_yolox.py --npu-size 416x256`.
-5. **Convert** for the NPU on x86-64 Linux / WSL with rknn-toolkit2:
+5. **Convert** for the NPU on x86-64 Linux / WSL with rknn-toolkit2 (`requirements-rknn.txt`):
    `training/yolox/convert_rknn_yolox.py --algo mmse --dtypes int8 ...`
 
 ### Tray line (experimental, not deployed)
@@ -165,7 +165,7 @@ teacher used to re-label the tray frames:
 ## PC version (earlier)
 
 `count_packets.py`, `benchmark.py`, `run_counter.bat` and `setup_runtime.bat` are the first version,
-for a Windows PC with OpenVINO on the CPU (`requirements-runtime.txt`). Same counting logic.
+for a Windows PC with OpenVINO on the CPU (`requirements-pc.txt`). Same counting logic.
 
 ## Folder layout
 
@@ -180,6 +180,15 @@ training/             tools/ (labelling, dataset, export), yolox/ (training, exp
 rknn_bench.py         NPU speed test on the board
 count_packets.py, benchmark.py, speed_test.py    PC version and benchmarks
 ```
+
+## Requirements files
+
+| File | For |
+|---|---|
+| `requirements-board.txt` | the board app: NPU runtime, PyAV, NumPy, OpenCV, pyserial |
+| `requirements-training.txt` | YOLOX training and ONNX export (GPU PC) |
+| `requirements-rknn.txt` | ONNX to RKNN conversion (x86-64 Linux / WSL) |
+| `requirements-pc.txt` | the first Windows PC version with OpenVINO (not used on the board) |
 
 ## Known issues
 

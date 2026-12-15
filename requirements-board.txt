@@ -1,0 +1,8 @@
+# RK3566 board app (rk_count.py, ui/server.js). Python 3.12, aarch64, Ubuntu 24.04.
+# The board has no internet: download the aarch64 wheels on a PC and unpack them into site/ (py.sh adds it).
+rknn-toolkit-lite2==2.5.0        # NPU runtime (rknnlite), Rockchip; needs librknnrt.so on the board
+av==19.1.0                       # PyAV: video files and RTSP / HTTP streams (BSD-3)
+numpy==2.2.6                     # BSD-3
+opencv-python-headless==4.12.0.88  # Apache-2.0
+pyserial==3.5                    # RS232 lights (BSD-3)
+# Web UI: Node.js v24 (linux-arm64) at /usr/local/bin/node, built-in modules only, no npm packages.

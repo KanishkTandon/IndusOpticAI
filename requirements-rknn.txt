@@ -1,0 +1,7 @@
+# ONNX -> RKNN conversion for the RK3566 NPU (training/yolox/convert_rknn_yolox.py).
+# x86-64 Linux or WSL only, Python 3.12. Use a separate environment from training.
+rknn-toolkit2==2.5.0             # Rockchip; must match rknn-toolkit-lite2 on the board
+onnx==1.18.0
+numpy==1.26.4
+torch==2.4.0                     # CPU build is enough: --index-url https://download.pytorch.org/whl/cpu
+opencv-python-headless           # calibration images

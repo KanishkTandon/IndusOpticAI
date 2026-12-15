@@ -1,0 +1,7 @@
+# First version (Windows PC, CPU): count_packets.py / run_counter.bat with OpenVINO. Not used on the board.
+openvino==2026.5.1        # Apache-2.0
+numpy>=1.26               # BSD-3
+opencv-python==5.1.0.95   # Apache-2.0
+# Optional: ffmpeg on PATH for decoding 10-bit HDR phone videos the same way as training.
+# Optional, for count_packets.py --backend pytorch and the RF-DETR training (training/train.py):
+#   rfdetr[train,onnx,openvino]==1.13.1  nncf==3.5.0  transformers==5.27.0  supervision==0.33.1  scipy
