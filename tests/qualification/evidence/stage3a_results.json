@@ -1,0 +1,99 @@
+{
+  "qualification": "IndusOpticAI integrated Stage 3A baseline",
+  "source_checkpoint": "037d0e6d0fe88b3e7542e961031722e54f61276b",
+  "branch": "production-baseline-testing",
+  "runtime": {
+    "python_executable": ".venv/bin/python",
+    "python": "3.12.13",
+    "numpy": "2.5.5",
+    "opencv": "5.1.0",
+    "openvino": "2026.5.1",
+    "pyserial": "3.5",
+    "pytest": "not installed; not required",
+    "pyav": "not installed; not required for executed recorded detection tests",
+    "node": "22.22.2",
+    "ffmpeg": "8.0.1"
+  },
+  "execution": [
+    {
+      "suite": "developer counting",
+      "command": "timeout 120s .venv/bin/python tests/test_counter.py",
+      "cases": 9,
+      "result": "PASS",
+      "wall_seconds": 6.85,
+      "log": "tests/qualification/evidence/test_counter.log"
+    },
+    {
+      "suite": "developer lag",
+      "command": "timeout 30s .venv/bin/python tests/test_lag.py",
+      "cases": 4,
+      "result": "PASS",
+      "wall_seconds": 0.31,
+      "log": "tests/qualification/evidence/test_lag.log"
+    },
+    {
+      "suite": "developer simulated RS232",
+      "command": "timeout 30s .venv/bin/python tests/test_rs232.py",
+      "cases": 4,
+      "result": "PASS",
+      "wall_seconds": 3.65,
+      "log": "tests/qualification/evidence/test_rs232.log",
+      "limitation": "All serial devices are test doubles; no electrical lines were tested."
+    },
+    {
+      "suite": "independent qualification",
+      "command": "timeout 45s .venv/bin/python tests/qualification/test_independent.py",
+      "cases": 26,
+      "result": "PASS",
+      "unittest_seconds": 3.764,
+      "wall_seconds": 4.09,
+      "log": "tests/qualification/evidence/test_independent.log"
+    }
+  ],
+  "catalogue": {
+    "C-001": "PASS", "C-002": "PASS", "C-003": "PASS", "C-004": "PASS", "C-005": "PASS",
+    "C-006": "PROBE_COMPLETED", "C-007": "PROBE_COMPLETED", "C-008": "PASS", "C-009": "PASS",
+    "C-010": "PASS", "C-011": "PASS", "C-012": "PASS", "C-013": "PASS", "C-014": "PROBE_COMPLETED",
+    "S-001": "PASS", "S-002": "PASS", "S-003": "PASS", "S-004": "PASS", "S-005": "PASS",
+    "S-006": "PASS", "S-007": "PASS", "S-008": "DEFECT_REPRODUCED",
+    "P-001": "PASS", "P-002": "PASS", "P-003": "PASS", "P-004": "PASS", "P-005": "PASS",
+    "P-006": "BASELINE_LIMITATION", "P-007": "PASS", "P-008": "PROBE_COMPLETED",
+    "A-001": "PASS", "A-002": "PASS", "A-003": "PASS", "A-004": "PASS", "A-005": "DEFERRED_FUTURE",
+    "U-001": "BLOCKED"
+  },
+  "catalogue_totals": {
+    "PASS": 28,
+    "DEFECT_REPRODUCED": 1,
+    "PROBE_COMPLETED": 4,
+    "BASELINE_LIMITATION": 1,
+    "DEFERRED_FUTURE": 1,
+    "BLOCKED": 1,
+    "total": 36
+  },
+  "assets": {
+    "sample/sample_h264.mp4": {
+      "bytes": 32326337,
+      "sha256": "7ef3d6ff57b5bd4fe2e25f1bf11972b6164f3a22b04eb55738e6855d374dd94d",
+      "tracked": true,
+      "metadata": "H.264 High, 720x1280, yuv420p, nominal 30/1 fps, 47.9 seconds; owner-confirmed post-pack"
+    },
+    "models/rknn/packet_yolox_nano_416x256_one_int8_mmse_rk3566.rknn": {
+      "bytes": 2341454,
+      "sha256": "5a4f5fae3e86e7aecd2ae5089771ffb0cace86a0a100a09aef2b75e04ef70714",
+      "tracked": true,
+      "qualification": "not executed; production provenance/tensor contract incomplete"
+    },
+    "tests/data/sample_boxes.npz": {
+      "bytes": 910446,
+      "sha256": "20da2b4f43be773be14a618ca02e4b1a97108eb859dbded9789d17742e87d1ee",
+      "tracked": true,
+      "qualification": "loaded with allow_pickle=false; numeric detection fixture replayed"
+    }
+  },
+  "pc_inference": {
+    "result": "BLOCKED",
+    "reason": "No PC-compatible inference model was present in the local asset search; no application inference entrypoint was run."
+  },
+  "physical_hardware": "NOT_ACCESSED",
+  "network": "NOT_ACCESSED"
+}

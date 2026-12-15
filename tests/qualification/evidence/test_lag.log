@@ -1,0 +1,5 @@
+test_startup_burst ok
+test_constant_offset_fades ok
+test_jitter_stays_low ok
+test_backlog_is_seen ok
+all passed

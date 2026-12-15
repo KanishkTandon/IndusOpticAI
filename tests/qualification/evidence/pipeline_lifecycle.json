@@ -1,0 +1,89 @@
+[
+  {
+    "mode": "normal",
+    "exit_code": 0,
+    "elapsed_seconds": 0.2254,
+    "child_pids": [
+      57,
+      54
+    ],
+    "child_alive_after_parent_exit": {
+      "57": false,
+      "54": false
+    },
+    "children_alive_before_helper_exit": [],
+    "shared_memory_unlinked": true,
+    "stdout": "1 frames in 0.0 s = 315.8 fps | busy per frame: reader 0.0 ms, npu 0.0 ms, post 0.0 ms\n0 bags: 0 OK pulses (pin 7), 0 reject pulses (pin 4) | 0 pulses sent on none | model fixture_16x16 | csv /home/ketan/repos/IndusOpticAI/results/rk_bags.csv\n{\"helper_exit\": 0, \"children_alive_before_helper_exit\": [], \"free_slots_initial\": 6, \"q_out_maxsize\": 4}"
+  },
+  {
+    "mode": "inference_failure",
+    "exit_code": 99,
+    "elapsed_seconds": 0.2587,
+    "child_pids": [
+      77,
+      74
+    ],
+    "child_alive_after_parent_exit": {
+      "77": false,
+      "74": false
+    },
+    "children_alive_before_helper_exit": [
+      77
+    ],
+    "shared_memory_unlinked": true,
+    "stdout": "HARNESS_EXCEPTION RuntimeError: synthetic inference failure\n{\"helper_exit\": 99, \"children_alive_before_helper_exit\": [77]}"
+  },
+  {
+    "mode": "post_failure",
+    "exit_code": 5,
+    "elapsed_seconds": 0.9439,
+    "child_pids": [
+      94,
+      92
+    ],
+    "child_alive_after_parent_exit": {
+      "94": false,
+      "92": false
+    },
+    "children_alive_before_helper_exit": [
+      92
+    ],
+    "shared_memory_unlinked": true,
+    "stdout": "{\"type\": \"error\", \"message\": \"the post process stopped unexpectedly (exit code 23)\"}\nthe post process stopped unexpectedly (exit code 23)\n{\"helper_exit\": 5, \"children_alive_before_helper_exit\": [92]}"
+  },
+  {
+    "mode": "reader_failure",
+    "exit_code": 5,
+    "elapsed_seconds": 0.9654,
+    "child_pids": [
+      111,
+      109
+    ],
+    "child_alive_after_parent_exit": {
+      "111": false,
+      "109": false
+    },
+    "children_alive_before_helper_exit": [
+      111
+    ],
+    "shared_memory_unlinked": true,
+    "stdout": "{\"type\": \"error\", \"message\": \"the reader process stopped unexpectedly (exit code 17)\"}\nthe reader process stopped unexpectedly (exit code 17)\n{\"helper_exit\": 5, \"children_alive_before_helper_exit\": [111]}"
+  },
+  {
+    "mode": "parent_termination",
+    "signal": "SIGTERM",
+    "exit_code": 0,
+    "elapsed_seconds": 0.0469,
+    "child_pids": [
+      128,
+      126
+    ],
+    "child_alive_after_parent_exit": {
+      "128": false,
+      "126": false
+    },
+    "shared_memory_unlinked": true,
+    "stdout": "{\"type\": \"stopped\"}\n{\"helper_exit\": 0, \"children_alive_before_helper_exit\": [126, 128]}",
+    "stderr": ""
+  }
+]

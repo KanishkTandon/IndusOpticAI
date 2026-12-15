@@ -1,6 +1,6 @@
 # Stage 3A hardware-independent software baseline test plan
 
-**Status:** proposed; owner approval required before test implementation or execution. **Source under test:** Stage 2 checkpoint `43f768ba86255f315b117c96c3c5fe4fe0db2cbb`, unless a new checkpoint is explicitly established after concurrency review.
+**Original plan status:** proposed against Stage 2 checkpoint `43f768ba86255f315b117c96c3c5fe4fe0db2cbb`. **Execution status:** hardware-independent baseline completed against integrated source checkpoint `037d0e6d0fe88b3e7542e961031722e54f61276b`; see reports 31–37 and the catalogue result matrix. This plan is retained as planning history, with the updates below.
 
 ## Purpose and boundaries
 
@@ -10,7 +10,7 @@ Stage 3A is independent of Stage 3B's missing labels/PC model and Stage 3C's mis
 
 ## Existing test infrastructure
 
-No conventional `tests/`, pytest configuration, `pyproject.toml` or test runner configuration is tracked. Existing `board/usb_io_test.py`, `training/tray_test/count_test.py`, `training/tools/short_bag_test.py` and `speed_test.py` are operational/training/benchmark scripts, not a hardware-independent unit suite; some require hardware, models, datasets or GPU/runtime dependencies. Do not run them as Stage 3A tests.
+At the original planning checkpoint, no conventional unit suite existed. The integrated baseline now includes developer scripts `tests/test_counter.py`, `tests/test_lag.py`, `tests/test_rs232.py`, fixture `tests/data/sample_boxes.npz` and independent unittest suite under `tests/qualification/`. Existing `board/usb_io_test.py`, training tools and speed-test scripts remain operational/training/benchmark scripts, not part of this executed baseline.
 
 Minimum harness: add a small `tests/unit/` suite using Python `unittest`, `unittest.mock`, deterministic fixtures and bounded timeouts. `packet_counter/counter.py` imports NumPy and OpenCV at module import; use the existing project `.venv` packages (owner-reported Python 3.12.13, NumPy 2.5.5, OpenCV 5.1.0.95). Pure tracker/vote fixtures need no inference/model. The serial module imports pyserial eagerly; initially provide a small fake `serial` module/port through `sys.modules` and patch the clock. Do not add a runtime dependency or install pyserial just for tests. Use `multiprocessing`, `shared_memory`, `queue`, `threading`, `tempfile` and `resource`/platform equivalents from the standard library.
 
@@ -18,13 +18,13 @@ One UI-to-runner mapping case is proposed with Node's built-in `node:test` and f
 
 ## Proposed baseline size and execution order
 
-The catalogue contains **36 cases**: 14 counting/tracking, 8 serial, 8 pipeline lifecycle, 5 CLI/configuration and 1 UI mapping. These comprise 27 current-behavior characterization cases, 3 expected confirmed-defect reproducers (F-011/F-017), 4 exploratory risk probes, and 2 future-contract cases. First run characterization cases on unchanged source and record outcomes; the three reproducers are expected to expose confirmed static issues. Then implement only separately approved, independently reproducible software corrections and rerun regression cases. F-015/F-018 probes must not be called defects until outcome evidence confirms impact. Missing pre-pack/DCD behavior is future functionality, not a regression in current code.
+The approved catalogue contains **36 cases**: 14 counting/tracking, 8 serial, 8 pipeline lifecycle, 5 CLI/configuration and 1 UI mapping. Its original planning classification is preserved in `28_STAGE_3A_TEST_CATALOGUE.md`; integrated outcomes and revised expectations are in `33_STAGE_3A_TEST_RESULTS_AND_COVERAGE_MATRIX.md`. The F-017 reader/post hang did not reproduce because the integrated code detects those child exits; parent inference failure remains a baseline limitation. F-011 did reproduce. F-015 remains a risk probe and F-018's in-memory growth correction was verified at source. Missing pre-pack/DCD behavior remains future functionality, not regression.
 
 1. Counting/grouping/tracking in deterministic single-process tests; no model or video.
 2. Serial tests with fake port and controllable time; no hardware claim.
 3. Pipeline tests with fake reader/detector/post workers and time-bounded isolation; exercise queue/lifecycle paths without NPU/model.
 4. CLI/config tests that stop before source/model initialization; separately test Node argument mapping if its test seam/runtime is available.
-5. Record source commit, environment versions, fixture seed/content, per-test result, timeout, stderr and resource measurements. Do not run the suite until Stage 3A is approved.
+5. Record source commit, environment versions, fixture content, per-test result, timeout, stderr and resource measurements. Completed evidence is retained under `tests/qualification/evidence/`.
 
 ## Defect reproduction and remediation sequencing
 

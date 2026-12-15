@@ -1,17 +1,17 @@
 # Cumulative audit findings register
 
-This register preserves Stage 1 IDs and dispositions. Stage 2 findings were inspected against source commit `43f768ba86255f315b117c96c3c5fe4fe0db2cbb` on `production-readiness-audit`. New findings start at F-011. “Severity” is preliminary impact, not a production risk acceptance.
+This register preserves Stage 1 IDs and disposition history. Stage 2 findings were initially inspected at source commit `43f768ba86255f315b117c96c3c5fe4fe0db2cbb`; this integrated baseline qualification reviewed source commit `037d0e6d0fe88b3e7542e961031722e54f61276b` on `production-baseline-testing`. “Severity” is preliminary impact, not a production risk acceptance.
 
 ## Disposition summary
 
 | State | IDs | Count |
 |---|---|---:|
-| Active | F-003–F-008, F-010–F-019 | 16 |
-| Closed/resolved | F-002 | 1 |
+| Active | F-003–F-008, F-010–F-017, F-019–F-021 | 17 |
+| Closed/resolved | F-002, F-018 | 2 |
 | Rejected false positive | F-001 | 1 |
 | Closed | F-009 | 1 |
 
-Active severity: 5 High (F-003, F-013, F-014, F-015, F-017), 10 Medium (F-004–F-006, F-008, F-010–F-012, F-016, F-018, F-019), and 1 Low (F-007).
+Active severity: 6 High (F-003, F-013, F-014, F-015, F-017, F-021), 10 Medium (F-004–F-006, F-008, F-010–F-012, F-016, F-019, F-020), and 1 Low (F-007).
 
 | ID | Title | Category | Severity | Evidence classification / disposition |
 |---|---|---|---|---|
@@ -26,14 +26,16 @@ Active severity: 5 High (F-003, F-013, F-014, F-015, F-017), 10 Medium (F-004–
 | F-009 | Field effect of RK score expression discrepancy | Inference qualification | High (initial) | `CLOSED` |
 | F-010 | RK benchmark mishandles exported one/three-output raw YOLOX layouts and rectangular model names | Qualification utility | Medium | `CONFIRMED_STATIC` |
 | F-011 | Bag CSV/UI report a requested pulse as though it were sent | Output reporting | Medium | `CONFIRMED_STATIC` |
-| F-012 | Serial reconnection depends on a later pulse event; failed signals are not recovered or expired | Serial reliability | Medium | `REQUIRED_FUNCTIONAL_ENHANCEMENT` |
+| F-012 | Serial recovery/retry delivery semantics and stale-pulse policy | Serial reliability | Medium | `PARTIALLY_CORRECTED`; open policy/enhancement |
 | F-013 | Application does not monitor DCD for the pre-packing presence trigger | Trigger functionality | High | `REQUIRED_FUNCTIONAL_ENHANCEMENT` |
 | F-014 | No validated per-installation application profile or pre/post mode configuration | Configuration / application separation | High | `REQUIRED_FUNCTIONAL_ENHANCEMENT` |
 | F-015 | IoU-only tracking can split or merge inspection-unit identity under motion/occlusion | Counting correctness | High | `SUSPECTED_REQUIRES_VALIDATION` |
 | F-016 | The <50 ms physical input-to-output target is not measured; current latency ends at queueing | Latency qualification | Medium | `INFORMATION_GAP` |
-| F-017 | Runtime child-process failure can leave the pipeline blocked without supervision/restart | 24x7 reliability | High | `CONFIRMED_STATIC` |
-| F-018 | UI retains every bag row in memory for the lifetime of a live run | Long-run resource use | Medium | `SUSPECTED_REQUIRES_VALIDATION` |
+| F-017 | Runtime child-process failure can leave the pipeline blocked without supervision/restart | 24x7 reliability | High | `CORRECTION_PARTIALLY_VERIFIED`; active residual |
+| F-018 | UI retains every bag row in memory for the lifetime of a live run | Long-run resource use | Medium | `CLOSED_CORRECTION_VERIFIED_SOURCE` |
 | F-019 | Pre-packing footage and labeled unit-level ground truth are not in the integrated repository | Qualification data | Medium | `INFORMATION_GAP` |
+| F-020 | Run CSV/log and upload storage has no retention or disk budget policy | Long-run storage | Medium | `INFORMATION_GAP` |
+| F-021 | Service restart resumes stream without preserving unit identity or pending decision state | Restart / exactly-once classification | High | `SUSPECTED_REQUIRES_VALIDATION` |
 
 ## F-001 — RK YOLOX class confidence/objectness expression
 
@@ -121,6 +123,8 @@ Active severity: 5 High (F-003, F-013, F-014, F-015, F-017), 10 Medium (F-004–
 - **Qualification:** Simulate/measure successful output, port absent, disconnect during pulse and reconnect; assert CSV/UI distinguish outcomes.
 - **Hardware:** Needed to validate physical actuation, not the source-level acknowledgment mismatch.
 
+- **Integrated checkpoint verification:** `PulseOutput.send_result()` still queues the selected pulse and returns its kind before the worker reports success/failure (`packet_counter/rs232.py:195-202`). Postprocessing records/emits the result immediately (`rk_count.py:246-257`). Independent fake-serial failure-after-enqueue test reproduces F-011; no hardware is needed for the software acknowledgment defect.
+
 ## F-012 — Serial recovery is event-driven and does not recover or expire missed signals
 
 - **Severity/status:** Medium / `REQUIRED_FUNCTIONAL_ENHANCEMENT`.
@@ -130,6 +134,10 @@ Active severity: 5 High (F-003, F-013, F-014, F-015, F-017), 10 Medium (F-004–
 - **Recommended resolution:** Add explicit serial health/retry state, bounded pending semantics and configurable/owner-approved delivery policy. Do not assume replay, fallback or dropping policy without owner decision.
 - **Qualification:** Inject unplug/quiet period/replug, burst errors, delayed reconnect and shutdown; prove vision continues and output health is visible.
 - **Hardware:** Needed for electrical/device behavior; retry state can be unit-verified in a later approved implementation stage.
+
+- **Integrated checkpoint update (`037d0e6`):** Background watcher polls for a missing/changed adapter and reopens it (`packet_counter/rs232.py:117-128`). Worker retries the current pulse until `retry_s` (default 3 s), then counts it as lost (`:172-193`). Existing and independent simulated tests verify quiet-period reopen, resend, expiry and queue ordering.
+- **Current disposition:** Partially corrected; remains active pending policy and further behavior. Queue is unbounded and FIFO items retain their original enqueue time, but expiry is checked only after each item begins failing; an item delayed behind another can be attempted after its nominal retry window. An operation completion still lacks decision correlation (F-011). Owner must approve stale event handling for indicators and any future actuator.
+- **Evidence:** `34_DEFECT_FIX_VERIFICATION_REPORT.md` and qualification output logs in `tests/qualification/evidence/`.
 
 ## F-013 — Application does not monitor DCD for the pre-packing trigger
 
@@ -180,6 +188,10 @@ Active severity: 5 High (F-003, F-013, F-014, F-015, F-017), 10 Medium (F-004–
 - **Qualification:** Fault-inject reader, inference and postprocess exits/stalls; verify bounded time to unhealthy state and no duplicate decisions after restart.
 - **Hardware:** No for process supervision; board load tests later.
 
+- **Integrated checkpoint update (`037d0e6`):** Timed `qget`/`qput` and child liveness detection were exercised by independent isolated subprocess tests against actual `rk_count.main()`. Reader exit 17 and post exit 23 produced reported exit code 5 in under one second; SIGTERM completed in 0.047 s; shared memory was unlinked. The prior child-death hang is corrected for these paths.
+- **Current disposition:** `CORRECTION_PARTIALLY_VERIFIED`; keep active. Injected parent inference failure propagated as an unhandled exception rather than structured error, and a peer daemon child remained alive until helper interpreter shutdown. Explicit peer shutdown/join across all failures is not established.
+- **Evidence:** `34_DEFECT_FIX_VERIFICATION_REPORT.md`, `tests/qualification/results/pipeline_lifecycle.json`.
+
 ## F-018 — Live UI keeps every bag row in memory for the run lifetime
 
 - **Severity/status:** Medium / `SUSPECTED_REQUIRES_VALIDATION`.
@@ -189,6 +201,9 @@ Active severity: 5 High (F-003, F-013, F-014, F-015, F-017), 10 Medium (F-004–
 - **Recommended resolution:** Keep bounded in-memory recent results and totals; keep any required full ledger in explicit storage/retention only if the owner approves it. Historical analytics are not required now.
 - **Qualification:** Soak test for representative shifts/days with heap/RSS, response size and disk measurements.
 - **Hardware:** Target soak needed for production resource sizing.
+
+- **Integrated checkpoint update:** `ui/server.js:41,286-289` retains at most 200 bag rows. Dynamic UI testing was deferred because module initialization creates directories, timers and binds a server. The specific unbounded in-memory result-list defect is `CLOSED_CORRECTION_VERIFIED_SOURCE`; long-run RSS and disk retention are not validated. CSV/log storage is separately recorded as F-020.
+- **Evidence:** `31_INTEGRATED_SOURCE_CHANGE_AND_FINDING_IMPACT_REPORT.md`.
 
 ## F-019 — Pre-packing qualification data and unit ground truth are not integrated
 
@@ -200,6 +215,23 @@ Active severity: 5 High (F-003, F-013, F-014, F-015, F-017), 10 Medium (F-004–
 - **Qualification:** Build repeatable offline cases before hardware integration; keep accuracy acceptance threshold owner-defined.
 - **Hardware:** No for initial offline data review; yes for physical sensor alignment and final qualification.
 
-## Stage 3A test mapping (no finding disposition changes)
+## F-020 — Run CSV/log and upload storage has no retention or disk budget policy
 
-The proposed software-only baseline includes explicit defect reproducers for F-011 (queued intent reported before send result) and F-017 (worker termination can block the pipeline). Tests of F-015 (track split/merge) and F-018 (live UI retention) are characterization/risk probes; they do not promote either suspected item to a confirmed defect without controlled results. F-013/F-014 are future required functionality and are not treated as regressions in current code. All 16 active findings and historical dispositions above remain unchanged.
+- **Severity/status:** Medium / `INFORMATION_GAP`.
+- **Evidence:** `ui/server.js:21,75-90,227-236` writes run-scoped CSV and log files under `results`; run logs append and minute health lines are recorded. Uploads persist under `uploads`. No rotation/deletion or maximum aggregate disk budget is evident. In-memory UI log and bag history are bounded, but persisted output is not.
+- **Observed gap:** Required retention, upload cleanup, disk-full alert and maximum disk usage are not approved or implemented in the repository.
+- **Consequence:** 24x7 operation can consume finite board storage over time; exact growth depends on throughput and logging.
+- **Required follow-up:** Owner sets retention and disk budget; estimate/test volume and disk-full handling; do not add a database or retention service without need.
+- **Hardware:** Target soak/storage sizing required; policy and source review do not.
+
+## F-021 — Service restart resumes stream without preserving unit identity or pending decision state
+
+- **Severity/status:** High / `SUSPECTED_REQUIRES_VALIDATION`.
+- **Evidence:** `ui/server.js:117-131,220-236,250-267,535-540`. `last_run.json` stores options/active state; a service restart starts a new run with a new timestamped CSV and `lastBagId: 0`. Only in-process reconnect uses append and a continuing bag ID. Tracker/evidence/pending output state is not persisted.
+- **Observed risk:** A physical bag/batch spanning a service restart may be reconsidered as a new unit or omitted, potentially violating exactly-one classification. No controlled restart-with-unit fixture was supplied or executed.
+- **Required follow-up:** Owner defines restart and in-flight unit policy. Qualify with labeled stream clips and injected service restart before changing persistence or counter logic.
+- **Hardware:** Offline replay can start the investigation; real stream/reboot qualification requires target.
+
+## Stage 3A integrated test mapping
+
+At integrated source checkpoint `037d0e6`, 36 catalogue cases received explicit dispositions in `33_STAGE_3A_TEST_RESULTS_AND_COVERAGE_MATRIX.md`. F-011's mismatched output acknowledgment is independently reproduced. F-012 recovery is partially verified with simulated devices, with stale FIFO and owner policy gaps. F-015 remains suspected after probes; no accuracy conclusion was made. F-017 is partially corrected and remains active for parent failures/explicit joins. F-018 is closed only for bounded UI memory; F-020 records persisted storage. F-013/F-014 and future cases remain enhancements, not regressions. Existing IDs and historical records F-001, F-002 and F-009 are preserved.

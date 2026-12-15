@@ -12,7 +12,7 @@ These questions require owner answers, external artifacts, or later controlled v
 
 ## Baseline, deployment and ownership
 
-6. Stage 2 source checkpoint is `43f768ba86255f315b117c96c3c5fe4fe0db2cbb` on `production-readiness-audit`; owner reported remote fetch/synchronization complete and local refs were inspected. Which source branch/tag is the authoritative next release baseline, and which files are actively being changed by the concurrent developer?
+6. Stage 2 source checkpoint was `43f768ba86255f315b117c96c3c5fe4fe0db2cbb`. Stage 3A audited integrated source checkpoint `037d0e6d0fe88b3e7542e961031722e54f61276b` on `production-baseline-testing`; local origin comparison was 4 ahead / 0 behind `origin/dev`. Before each future source package, confirm the current branch, HEAD, remote divergence and developer-active files.
 7. Owner inventory confirms KICKPI QHZIW TX6S/RK3566, Armbian Noble/Ubuntu 24.04 userspace, vendor kernel 6.1.115, arm64, system Python 3.12.3, active UI service, port 8080, and PL2303 on `/dev/ttyUSB0` with by-id path and root:dialout. What NPU driver, `librknnrt.so`, RKNN Lite, OpenCV/PyAV and Node versions are installed, and which interpreter does the deployed service actually invoke?
 8. Is `/root/packetcounter` the actual installation root? What is the deployed app commit, and does the actual unit match the tracked file?
 9. What is the service process user and effective device access? Supplied inventory reports `/dev/ttyUSB0` and a persistent PL2303 symlink owned by `root:dialout`; confirm the application process can use that device.
@@ -50,10 +50,14 @@ These questions require owner answers, external artifacts, or later controlled v
 
 ## Stage 3A test and release decisions
 
-29. Approve the proposed Stage 3A 36-case software baseline catalogue and whether fixes to reproducible baseline defects may proceed in separate source changes after the other developer identifies active files.
-30. Confirm which host Node.js runtime is available for the single UI-to-runner mapping test; the Python-only cases do not depend on Node.
+29. Stage 3A 36-case catalogue was executed where safe; see the results matrix. U-001 remains blocked due module side effects. Approve any source fixes separately after concurrency checks.
+30. Node.js 22.22.2 is available; UI mapping still lacks a safe test seam, so runtime version alone does not unblock U-001.
 31. Confirm the deferred MQTT release boundary: event schema, delivery/retention expectations and server ownership belong to a future release design. Current release remains standalone, and no MQTT client, network queue or broker is in scope now.
 
 ## Hardware validation deferred
 
-No SSH, board login, camera/stream test, NPU initialization, performance benchmark, serial line test, live UI request, service inspection on target, or deployment modification was performed. Owner-supplied board inventory is available, but detailed runtime and deployment evidence remains outstanding. PC/hardware test datasets are also unavailable in tracked files.
+32. Define service-restart behavior for an in-flight inspection unit and pending output; integrated UI resumes saved stream options but does not restore tracker or decision state (F-021).
+33. Approve pulse retry/expiry and stale FIFO policy separately for indicators/buzzer and any future reject actuator (F-012).
+34. Set result CSV/log/upload retention and disk budget for 24x7 operation (F-020).
+
+No SSH, board login, camera/stream test, NPU initialization, benchmark, physical serial test, live UI request, target service inspection or deployment modification was performed. Owner-supplied board inventory remains, but effective application interpreter/runtime and deployed commit remain unknown. The PC model, pre-pack video and labeled physical-unit ground truth are absent; the recorded detection fixture supports downstream replay only.

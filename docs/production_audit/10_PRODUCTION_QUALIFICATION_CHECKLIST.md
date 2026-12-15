@@ -68,27 +68,32 @@ This is a cumulative checklist. Stage 1 and Stage 2 static-audit records are his
 - [x] Separate Stage 2 static completion from software, video/model and physical production acceptance.
 - [x] Add future MQTT analytics publishing as deferred release scope; current application remains standalone.
 
-## Stage 3A — hardware-independent software baseline (planned; owner approval required)
+## Stage 3A — hardware-independent software baseline (executed; baseline only)
 
-- [ ] Agree baseline test harness and exact test inventory in `28_STAGE_3A_TEST_CATALOGUE.md`.
-- [ ] Create deterministic synthetic detection, fake serial and controlled worker/queue fixtures; no production model, board, Docker or VM required.
-- [ ] Establish baseline results for counting/tracking, serial behavior, pipeline lifecycle and current CLI/UI parameter mapping.
-- [ ] Record expected reproducers for F-011 and F-017; investigate F-015/F-018 without treating suspected risks as confirmed defects.
-- [ ] Address independently reproducible software defects in separately reviewable changes, after concurrency check; do not change counting algorithm without evidence.
-- [ ] Repeat the approved suite and record interpreter/dependency versions, seed/fixtures, logs and outcomes.
+- [x] Preserve and execute all 36 approved catalogue cases; record PASS/probe/blocked/future dispositions in `33_STAGE_3A_TEST_RESULTS_AND_COVERAGE_MATRIX.md`.
+- [x] Reuse all three existing developer suites and add isolated deterministic qualification tests under `tests/qualification/`.
+- [x] Independently test reader/post worker exits, SIGTERM and shared-memory cleanup against the actual orchestration with fake workers.
+- [x] Independently test output intent vs operation, simulated retry/reconnect, counting and CLI behavior; retain electrical limitations.
+- [x] Record exact runtime, commands, elapsed times, logs, assets and source checkpoint in reports 31–37 and machine-readable results.
+- [x] Preserve F-015 as suspected; no counting algorithm was changed.
+- [x] Identify U-001 as blocked by unsafe UI module import and P-008 as source-level bounded, dynamic probe blocked.
+- [ ] Resolve F-011/F-012/F-017 and owner policy gaps in separately authorized source changes after concurrency checks.
+- [ ] Do not treat software baseline as functional or production acceptance.
 
-## Stage 3B — controlled video and model-based baseline (planned; separate evidence gate)
+## Stage 3B — controlled video and model-based baseline (partially prepared; qualification blocked)
 
-- [ ] Obtain hashed approved pre/post footage, per-unit ground truth, matching PC model and RKNN provenance/contract metadata.
-- [ ] Qualify detection and counting outcomes against approved units/labels, including edge cases; report errors/uncertain results and measured PC performance.
-- [ ] Freeze model/video/label/config hashes and capture per-frame detections, per-unit decisions, error statistics and PC latency/resource measurements.
-- [ ] Stage 3B evidence gaps do not block Stage 3A software-only tests.
+- [x] Reverify tracked video, RKNN model and recorded-box fixture hashes, sizes and available metadata.
+- [x] Replay recorded detections through developer counting tests; no inference or model execution.
+- [ ] Obtain pre-pack footage, physical unit IDs, expected counts and approved accuracy thresholds.
+- [ ] Obtain matching PC model and RKNN provenance/tensor metadata; execute approved bounded PC inference only after availability and approval.
+- [x] Stage 3B evidence gaps did not block Stage 3A software-only tests.
 
-## Stage 3C — physical RK3566 baseline (planned; hardware and approval required)
+## Stage 3C — physical RK3566 baseline (not executed)
 
-- [ ] Verify deployed runtime/model/driver, camera, DCD, DTR/RTS, service and electrical signaling on the actual target.
-- [ ] Establish target latency, throughput, thermal, memory, disconnection/recovery and 24x7 soak evidence.
-- [ ] Stage 3C hardware gaps do not block Stage 3A software-only tests.
+- [ ] Verify installed interpreter, RKNN runtime/NPU/MPP versions and deployed commit.
+- [ ] Qualify hardware decoder, camera mapping, DCD sensor semantics, DTR/RTS electrical behavior, signaling latency and fault policy.
+- [ ] Measure accuracy, throughput, resource/thermal behavior, restart and 24x7 soak using approved assets.
+- [x] Stage 3C hardware gaps did not block Stage 3A software-only tests.
 
 ## Stage 4 — production release decision (open)
 

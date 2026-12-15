@@ -1,0 +1,8 @@
+sample: 9 x 30 OK
+every 2nd / 3rd frame: 9 x 30 OK
+bag hidden 0.85 s: still 9 x 30 OK
+bag split by an empty band: no extra bag, 9 x 30 OK
+two touching bags: split into 30 + 30
+close camera (bag fills the frame), 4 cases: 8 x 30 OK, no extra bag numbers
+20 loops of the sample (160 bags): no state left behind (4.7 s)
+all passed

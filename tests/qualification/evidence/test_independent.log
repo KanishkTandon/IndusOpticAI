@@ -1,0 +1,53 @@
+test_cli_defaults_and_expected_count_override (__main__.CliQualification.test_cli_defaults_and_expected_count_override) ... ok
+test_invalid_typed_cli_value_rejected_before_startup (__main__.CliQualification.test_invalid_typed_cli_value_rejected_before_startup) ... usage: test_independent.py [-h] [--source SOURCE] [--model MODEL]
+                           [--conf CONF] [--expected EXPECTED]
+                           [--serial SERIAL] [--ok-pin OK_PIN]
+                           [--reject-pin REJECT_PIN] [--ok-ms OK_MS]
+                           [--reject-ms REJECT_MS] [--gap-ms GAP_MS]
+                           [--pulse-retry-s PULSE_RETRY_S]
+                           [--serial-baud SERIAL_BAUD]
+                           [--invert-pins INVERT_PINS] [--rs232-test]
+                           [--test-pause TEST_PAUSE] [--csv CSV]
+                           [--max-frames MAX_FRAMES] [--cv-threads CV_THREADS]
+                           [--quiet] [--cpus CPUS] [--npu-nice NPU_NICE]
+                           [--events] [--view-fd VIEW_FD]
+                           [--view-fps VIEW_FPS] [--realtime] [--append]
+                           [--first-bag-id FIRST_BAG_ID] [--max-lag MAX_LAG]
+                           [--decoder {auto,mpp,pyav,opencv}]
+test_independent.py: error: argument --expected: invalid int value: 'twenty-four'
+ok
+test_count_votes_correct_short_over_uncertain (__main__.CountingQualification.test_count_votes_correct_short_over_uncertain) ... ok
+test_finalization_once_after_exit (__main__.CountingQualification.test_finalization_once_after_exit) ... ok
+test_group_gap_boundary_and_membership (__main__.CountingQualification.test_group_gap_boundary_and_membership) ... ok
+test_missing_and_duplicate_detections_are_characterized (__main__.CountingQualification.test_missing_and_duplicate_detections_are_characterized) ... ok
+test_one_synthetic_physical_unit_can_receive_two_track_decisions_probe (__main__.CountingQualification.test_one_synthetic_physical_unit_can_receive_two_track_decisions_probe) ... ok
+test_partial_edge_does_not_add_count_evidence (__main__.CountingQualification.test_partial_edge_does_not_add_count_evidence) ... ok
+test_physical_units_remain_separate_from_tracker_ids_probe (__main__.CountingQualification.test_physical_units_remain_separate_from_tracker_ids_probe) ... ok
+test_stoppage_does_not_mature_exit_timer (__main__.CountingQualification.test_stoppage_does_not_mature_exit_timer) ... ok
+test_track_expiry_boundary (__main__.CountingQualification.test_track_expiry_boundary) ... ok
+test_tracker_prediction_preserves_id_after_occlusion (__main__.CountingQualification.test_tracker_prediction_preserves_id_after_occlusion) ... ok
+test_two_units_visible_in_same_frame (__main__.CountingQualification.test_two_units_visible_in_same_frame) ... ok
+test_enqueue_ack_is_not_operation_ack (__main__.OutputBoundaryQualification.test_enqueue_ack_is_not_operation_ack) ... [rs232] could not send the REJECT pulse (pin 4): port not found; retrying
+[rs232] REJECT pulse (pin 4) lost: the adapter did not come back within 0 s
+ok
+test_multiple_failed_attempts_expire_at_configured_three_seconds (__main__.OutputBoundaryQualification.test_multiple_failed_attempts_expire_at_configured_three_seconds) ... [rs232] could not send the REJECT pulse (pin 4): port not found; retrying
+[rs232] REJECT pulse (pin 4) lost: the adapter did not come back within 3 s
+ok
+test_pulse_and_gap_timing_are_requested_in_software (__main__.OutputBoundaryQualification.test_pulse_and_gap_timing_are_requested_in_software) ... ok
+test_queued_pulse_can_become_stale_while_an_earlier_output_runs (__main__.OutputBoundaryQualification.test_queued_pulse_can_become_stale_while_an_earlier_output_runs) ... ok
+test_repeated_retries_preserve_pending_request_order (__main__.OutputBoundaryQualification.test_repeated_retries_preserve_pending_request_order) ... [rs232] could not send the REJECT pulse (pin 4): port not found; retrying
+[rs232] REJECT pulse (pin 4) sent 0.4 s late, after the adapter came back
+ok
+test_serial_worker_orders_concurrent_requests (__main__.OutputBoundaryQualification.test_serial_worker_orders_concurrent_requests) ... ok
+test_shutdown_waits_for_current_operation_then_stops_worker (__main__.OutputBoundaryQualification.test_shutdown_waits_for_current_operation_then_stops_worker) ... ok
+test_bounded_queue_put_observes_dead_consumer (__main__.PipelineLifecycleQualification.test_bounded_queue_put_observes_dead_consumer) ... ok
+test_normal_workers_start_process_one_frame_and_close_queues (__main__.PipelineLifecycleQualification.test_normal_workers_start_process_one_frame_and_close_queues) ... ok
+test_parent_inference_exception_is_nonzero_and_releases_resources (__main__.PipelineLifecycleQualification.test_parent_inference_exception_is_nonzero_and_releases_resources) ... ok
+test_post_failure_uses_real_main_exit_code_and_cleanup (__main__.PipelineLifecycleQualification.test_post_failure_uses_real_main_exit_code_and_cleanup) ... ok
+test_reader_failure_uses_real_main_exit_code_and_cleanup (__main__.PipelineLifecycleQualification.test_reader_failure_uses_real_main_exit_code_and_cleanup) ... ok
+test_sigterm_terminates_workers_with_bounded_cleanup (__main__.PipelineLifecycleQualification.test_sigterm_terminates_workers_with_bounded_cleanup) ... ok
+
+----------------------------------------------------------------------
+Ran 26 tests in 3.764s
+
+OK
