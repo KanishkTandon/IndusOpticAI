@@ -9,7 +9,7 @@ browser UI for choosing the video source and watching the results live.
 Everything is licensed for commercial use: YOLOX (Megvii, Apache-2.0), RKNN runtime, OpenCV, PyAV,
 NumPy, Node.js. No Ultralytics / AGPL code.
 
-> Model files, videos and training data are **not in this repository**. See [Models](#models).
+> The production model is included (`models/rknn/`). Other models, videos and training data are not.
 
 ## How it works
 
@@ -106,7 +106,7 @@ journalctl -u indusoptic-ui -f
 
 ## Models
 
-Not included in the repository. The board expects:
+Only the production model is in the repository, at the path the board app expects:
 
 ```
 models/rknn/packet_yolox_nano_416x256_one_int8_mmse_rk3566.rknn
