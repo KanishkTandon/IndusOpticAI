@@ -125,9 +125,37 @@ def test_adapter_stays_away_pulse_lost():
     out.close()
 
 
+def test_drop_while_on_not_doubled():
+    """The adapter drops off while a pulse is on: the receiver may already have seen it, so it is not sent again
+    (that could count as two rejects)."""
+    out = make()
+    out.pulse("reject")                       # 100 ms
+    time.sleep(0.04)
+    usb.drop()                                # while it is on
+    time.sleep(0.6)
+    usb.back()
+    time.sleep(1.5)
+    switched_on = [a for _, a, v in usb.lines if v]
+    assert switched_on == ["dtr"], usb.lines
+    assert out.cut == 1 and out.late == 0 and out.errors == 0 and out.sent == 1, (out.cut, out.late, out.errors)
+    out.close()
+
+
+def test_no_late_pulses_when_retry_off():
+    """retry_s=0 (for a reject gate): a pulse that cannot be sent on time is lost, never sent late."""
+    out = make(retry_s=0)
+    usb.drop()
+    out.pulse("reject")
+    assert wait_for(lambda: out.errors == 1, 2)
+    usb.back()
+    time.sleep(1.0)
+    assert out.sent == 0 and not [1 for _, a, v in usb.lines if v], usb.lines
+    out.close()
+
+
 if __name__ == "__main__":
     for f in (test_normal_pulse, test_drop_then_back_resends, test_drop_mid_run_watcher_reopens,
-              test_adapter_stays_away_pulse_lost):
+              test_adapter_stays_away_pulse_lost, test_drop_while_on_not_doubled, test_no_late_pulses_when_retry_off):
         f()
         print(f.__name__, "ok")
     print("all passed")
