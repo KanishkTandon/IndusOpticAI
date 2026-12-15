@@ -50,6 +50,7 @@ class PulseOutput:
         self.port = None
         self.lock = threading.Lock()
         self.errors, self.last_error = 0, "port not found"
+        self.reopens, self._opened = 0, False  # reopens = the adapter came back after dropping off USB
         if not dry_run and not self._open():
             self._warn(f"RS232 port {device} not available ({self.last_error}); counting continues, "
                        "pulses resume when it is plugged in")
@@ -77,6 +78,8 @@ class PulseOutput:
             self.last_error = f"cannot open {port}: {e}"
             return False
         self.ser, self.port = s, port
+        self.reopens += self._opened
+        self._opened = True
         return True
 
     def _close(self):
