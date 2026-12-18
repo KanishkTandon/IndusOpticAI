@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "default": "bag",
+  "pipelines": [
+    {
+      "id": "bag",
+      "name": "Bag line",
+      "unit": "bag",
+      "mode": "post-pack",
+      "description": "Counts the packets in each finished bag on the conveyor, after packing. One result and one RS232 signal per bag.",
+      "runner": "rk_count.py",
+      "model": {
+        "name": "Packet model",
+        "detail": "YOLOX-Nano, 1 class (packet), 416x256 input",
+        "board": "models/rknn/packet_yolox_nano_416x256_one_int8_mmse_rk3566.rknn",
+        "pc": "models/onnx/packet_yolox_nano_416x256_one.onnx"
+      },
+      "hosts": ["board", "pc"],
+      "sample": "sample/sample_h264.mp4",
+      "sample_note": "Conveyor sample, about 48 s, 9 bags of 30 packets",
+      "expected": 30,
+      "rs232": true,
+      "options": ["belt", "rotate"],
+      "args": []
+    },
+    {
+      "id": "tray",
+      "name": "Tray line",
+      "unit": "tray",
+      "mode": "pre-pack",
+      "description": "Counts the packets in each tray before packing, from the overhead CCTV camera. Trays are counted while they are above the counting line (lower down they are still being filled by hand).",
+      "runner": "tray_count.py",
+      "model": {
+        "name": "Packet + tray model",
+        "detail": "YOLOX-Nano, 2 classes (packet, tray), 640x256 input, PyTorch",
+        "pc": "models/torch/packet_group_nano.pth",
+        "exp": "training/yolox/exps/packet_group_yolox_nano.py"
+      },
+      "hosts": ["pc"],
+      "sample": "sample/tray_sample.mp4",
+      "sample_note": "Tray line CCTV, about 30 s, 2 trays of 30 packets",
+      "expected": 30,
+      "rs232": false,
+      "options": ["belt"],
+      "args": ["--crop", "480:1420", "--turn", "cw", "--scale", "0.5", "--zone", "0.6", "--edge", "80",
+               "--conf", "0.45", "--gconf", "0.5"]
+    }
+  ]
+}

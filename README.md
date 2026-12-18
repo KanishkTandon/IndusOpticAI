@@ -83,7 +83,21 @@ counts adapter drops, pulses re-sent, cut short and lost. Test the wiring with `
 ## Web UI
 
 `ui/server.js` uses Node.js built-in modules only (no `npm install`). Open `http://<board-ip>:8080`.
+It has four pages: **Live** (run and watch), **Models & pipelines** (choose the model), **History** (every
+run's CSV and log) and **System** (device health, RS232 adapter and inputs, model checksums).
 
+- **Models and pipelines:** the pipelines are listed in `config/pipelines.json` and checked by
+  `python -m packet_counter.pipelines` before anything starts (wrong keys, a mode the program does not do,
+  RS232 on a pipeline without it, missing model files or runtimes). Choosing a model chooses its pipeline;
+  if a run is active it restarts on the new pipeline with the same camera or video. The choice is kept in
+  `state/settings.json`. Now: **Bag line** (Packet model, `rk_count.py`, board and PC) and **Tray line**
+  (Packet + tray model, `tray_count.py`, PC only).
+- **On a PC:** `PYTHON=<venv python> PORT=8094 node ui/server.js`. The bag pipeline runs `rk_count.py`
+  through `pc/pc_counter.py` (ONNX Runtime instead of the NPU).
+- **RS232 output per result:** besides OK/reject (the decision), each result shows what happened to its
+  signal: sent, late (re-sent after the adapter came back), cut short, LOST (adapter gone), EXPIRED (older
+  than `--pulse-stale-s`, 5 s: too late to signal), not sent (stopped) or off. The CSV has it in `output`
+  and `output_ms` (decision to lamp on).
 - **Sources:** upload a video, pick an uploaded video, an RTSP/HTTP stream link, or the sample video
 - **Options:** packets per bag, play files at real speed, RS232 lights on/off
 - **Live view:** annotated video (MJPEG), totals, the newest 200 bags (all of them are in the CSV), the log,
@@ -107,9 +121,12 @@ It starts `rk_count.py --events --view-fd 3` and relays its output to the browse
 | `GET /stream.mjpg` | annotated video |
 | `GET /api/csv` | the current run's CSV |
 | `GET /api/log` | the current run's log |
+| `GET /api/pipelines`, `POST /api/pipeline` | the pipelines and which one is active / choose one |
+| `GET /api/runs`, `GET /api/runs/file?name=` | run history / one run's CSV or log |
+| `GET /api/system` | device, RS232 and model health |
 
-Each run writes `results/run_<UTC date>_<time>.csv` (one row per bag, written to disk at once) and
-`results/run_<UTC date>_<time>.log` on the board. The log has every message with the time, each reject,
+Each run writes `results/run_<UTC date>_<time>_<pipeline>.csv` (one row per bag, written to disk at once) and
+`results/run_<UTC date>_<time>_<pipeline>.log`. The log has every message with the time, each reject,
 each reconnect, and a health line every minute:
 
 ```
@@ -254,7 +271,10 @@ rk_count.py           the board app (reader / NPU / post processes, RS232, CSV, 
 tests/                test_counter.py: counter tests on recorded detections (no board needed)
 packet_counter/       counter.py (grouping, tracking, voting), rk_yolox.py (NPU model + decoding),
                       rs232.py (light pulses), detector.py (OpenVINO / PyTorch, PC version)
-ui/                   server.js + public/index.html (web UI)
+ui/                   server.js + public/ (index.html, app.js, app.css: the web UI)
+config/               pipelines.json (the pipelines the UI can run; checked by packet_counter/pipelines.py)
+tray_count.py         the tray pipeline (PyTorch, PC)
+pc/                   pc_counter.py: rk_count.py on a PC (ONNX Runtime instead of the NPU)
 board/                py.sh, systemd unit, board README, manual I/O test
 training/             tools/ (labelling, dataset, export), yolox/ (training, export, RKNN conversion),
                       tray_test/ (packet + group model tools)
@@ -319,7 +339,9 @@ GStreamer itself (base, good and bad plugins) was already on the board.
 ```sh
 python tests/test_counter.py
 python tests/test_lag.py
-python tests/test_rs232.py   # needs pyserial; simulated adapter that drops off USB
+python tests/test_rs232.py   # simulated adapter that drops off USB; outcome of every pulse
+python tests/test_supervision.py   # a dead worker process is noticed, never waited on forever
+python tests/test_pipelines.py     # the pipeline configuration is checked as a whole
 ```
 
 Replays the detections the board recorded for the sample video (`tests/data/sample_boxes.npz`) through the
