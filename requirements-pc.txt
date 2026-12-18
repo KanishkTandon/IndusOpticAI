@@ -5,3 +5,12 @@ opencv-python==5.1.0.95   # Apache-2.0
 # Optional: ffmpeg on PATH for decoding 10-bit HDR phone videos the same way as training.
 # Optional, for count_packets.py --backend pytorch and the RF-DETR training (training/train.py):
 #   rfdetr[train,onnx,openvino]==1.13.1  nncf==3.5.0  transformers==5.27.0  supervision==0.33.1  scipy
+
+# Web UI on a PC / laptop (node ui/server.js, Node.js 20+; set PYTHON to this Python). Python 3.11.
+#   "bag" pipeline: rk_count.py through pc/pc_counter.py, ONNX Runtime on the CPU instead of the NPU
+#   "tray" pipeline: tray_count.py, PyTorch (CUDA if there is an NVIDIA GPU) plus training/third_party/YOLOX
+#   Check what can run here: python -m packet_counter.pipelines
+# onnxruntime==1.32.0      # MIT
+# av==18.1.1               # BSD-3 (PyAV, video decoding)
+# pyserial==3.5            # BSD-3, only to drive the RS232 lamps from a PC
+# torch==2.11.0 torchvision==0.26.0   (tray pipeline; see requirements-training.txt for the CUDA index)

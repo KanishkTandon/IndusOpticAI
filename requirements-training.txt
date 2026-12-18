@@ -18,3 +18,4 @@ onnx==1.23.2                     # export
 onnxruntime==1.32.0              # checking exported models
 av==18.1.1                       # reading the conveyor videos (tray tools)
 scipy==1.17.1                    # label fusion
+pillow==13.0.0                   # image tools (training/tools/autolabel.py, build_dataset.py)
