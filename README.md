@@ -213,6 +213,35 @@ teacher used to re-label the tray frames:
 
 `training/tray_test/count_test.py` runs a model on a video and reports per-group counts.
 
+### Test copy on the board (`/root/Test`, port 8082)
+
+A second copy of the app runs the packet + group model next to production, for trying it on new cameras:
+`http://<board-ip>:8082`. It uses the same code with these settings (see `board/indusoptic-test.service`):
+
+- `MODEL=/root/Test/models/rknn/packet_yolox_group_nano_416x256_one_int8_mmse_rk3566.rknn`. The decoder
+  counts only the packet boxes of a packet + group model; bags are grouped the same way as in production.
+- `TEST_MODE=1`: RS232 is never used, so the test copy cannot pulse the line's lamps. The page shows a
+  TEST badge and the model name.
+- `NO_RESUME=1`: it never starts counting by itself after a reboot.
+- `ROTATE=auto`: a landscape feed (wider than tall) is turned 90 degrees clockwise before counting, so a
+  camera mounted sideways still sees the belt running up the picture. Portrait feeds are left as they are.
+  Only the small model image is turned, so it costs almost nothing. A landscape feed whose belt already runs
+  up the picture would be turned the wrong way: crop it to portrait instead. `rk_count.py --rotate` also takes
+  `cw` / `ccw` (always turn) and `none` (the default, production).
+- **Belt area** (on the page, next to the total per bag): only packets centred between the two edges
+  (percent of the width, after turning) are counted, so packets in an operator's hands or on a table beside the
+  belt are not added to a bag. The edges are drawn as yellow lines in the live view. Empty = the whole width.
+  The same setting is `rk_count.py --belt 28,76`.
+
+It has its own uploads, results and state; it uses production's Python packages (`site`) and sample video
+through links. It shares the NPU with production: run it while the line is counting only for short tests.
+Build the model with `export_yolox.py --models group_nano --npu-size 416x256 --npu-outputs 1`, then
+`convert_rknn_yolox.py --models packet_yolox_group_nano_416x256_one --dtypes int8 --algo mmse` (calibrated
+on 60 bag and 60 tray frames).
+
+Both pages have an editable **Total packets per bag** (what a full bag should hold) and a **packets** tile:
+the packets counted in all bags of the run.
+
 ## PC version (earlier)
 
 `count_packets.py`, `benchmark.py`, `run_counter.bat` and `setup_runtime.bat` are the first version,

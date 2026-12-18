@@ -58,8 +58,12 @@ class SplitHead(torch.nn.Module):
 
 
 def load_trained(m):
-    exp = get_exp(str(ROOT / "training" / "yolox" / "exps" / f"packet_yolox_{m}.py"), None)
-    ckpt = ROOT / "training" / "runs" / "yolox" / f"packet_yolox_{m}" / "best_ckpt.pth"
+    if m.startswith("group_"):  # TEST model: packet + group classes, bag + tray-line data (--models group_nano)
+        exp = get_exp(str(ROOT / "training" / "yolox" / "exps" / f"packet_group_yolox_{m[6:]}.py"), None)
+        ckpt = ROOT / "training" / "runs" / "yolox_group" / f"packet_group_{m[6:]}" / "best_ckpt.pth"
+    else:
+        exp = get_exp(str(ROOT / "training" / "yolox" / "exps" / f"packet_yolox_{m}.py"), None)
+        ckpt = ROOT / "training" / "runs" / "yolox" / f"packet_yolox_{m}" / "best_ckpt.pth"
     model = exp.get_model()
     model.load_state_dict(torch.load(ckpt, map_location="cpu", weights_only=False)["model"])
     return exp, ckpt, replace_module(model, torch.nn.SiLU, SiLU).eval()  # export-friendly SiLU

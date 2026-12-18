@@ -25,6 +25,7 @@ class CountConfig:
     expected: int = 30          # packets in a full bag
     conf: float = 0.45          # detector score threshold
     gap: float = 40             # min empty pixels between two bags
+    gap_ratio: float = 0.42     # ... or this many packet heights, if more (40 px was 0.42 packets on the 720p camera)
     edge: float = 25            # bag must be this far from top/bottom edge to be "fully visible"
     min_packets: int = 6        # ignore groups smaller than this
     min_agreement: float = 0.6  # a majority with at least this vote share decides the bag
@@ -181,6 +182,10 @@ class BagCounter:
         self.seen: dict = defaultdict(int)  # tid -> frames seen while undecided (fully visible or not)
         self.max_packets: dict = {}    # tid -> most packets seen in one frame while undecided
         self.min_seen = max(self.cfg.min_frames, int(self.fps * 0.3))
+        # smallest group that is a bag: min_packets (6), but at most half a full bag, so small bags (e.g. 3 packets)
+        # are counted too; a lone stray packet is still ignored unless a full bag is 1 or 2 packets
+        self.min_group = min(self.cfg.min_packets, max(1, -(-self.cfg.expected // 2)))
+        self.packet_h = None  # typical packet height (px): the gap between bags scales with it (high-res cameras)
         self.direction = 0             # +1 belt moves down the image, -1 up, 0 not known yet
         self._flip = 0
 
@@ -246,8 +251,12 @@ class BagCounter:
     # ---------------------------------------------------------------- per frame
     def update(self, fi: int, boxes: np.ndarray, frame_h: int):
         """Feed one frame's packet boxes. Returns [(track_id, packet_idx, bag_box, fully_visible), ...]."""
-        groups = self._regroup(boxes, group_into_bags(boxes, self.cfg.gap), frame_h, fi)
-        groups = [g for g in groups if len(g) >= self.cfg.min_packets]
+        if len(boxes):
+            h = float(np.median(boxes[:, 3] - boxes[:, 1]))
+            self.packet_h = h if self.packet_h is None else 0.98 * self.packet_h + 0.02 * h
+        gap = max(self.cfg.gap, self.cfg.gap_ratio * self.packet_h) if self.packet_h else self.cfg.gap
+        groups = self._regroup(boxes, group_into_bags(boxes, gap), frame_h, fi)
+        groups = [g for g in groups if len(g) >= self.min_group]
         bag_boxes = np.array([[boxes[g, 0].min(), boxes[g, 1].min(), boxes[g, 2].max(), boxes[g, 3].max()]
                               for g in groups], np.float32).reshape(-1, 4)
         out = []

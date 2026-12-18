@@ -125,9 +125,13 @@ class YOLOXDecoder:
     def __call__(self, outs, frame_hw, threshold: float):
         rows = self.rows(outs)
         idx = np.flatnonzero(rows[4] > np.log(threshold / (1 - threshold)))  # score <= sigmoid(objectness)
+        if len(idx) and rows.shape[0] > 6:  # packet + group model (test): count packet boxes (class 0) only
+            sel = rows[:, idx].astype(np.float32)
+            packet = sel[5] >= sel[6:].max(axis=0)
+            idx, sel = idx[packet], sel[:, packet]
         if len(idx):
             sel = rows[:, idx].astype(np.float32)
-            s = 1 / (1 + np.exp(-sel[4])) / (1 + np.exp(-sel[5:].max(axis=0)))
+            s = 1 / (1 + np.exp(-sel[4])) / (1 + np.exp(-sel[5]))
             keep = s > threshold
             idx, sel, s = idx[keep], sel[:, keep], s[keep]
         if not len(idx):
