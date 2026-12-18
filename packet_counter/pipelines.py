@@ -11,7 +11,7 @@ installed) is listed with the reasons and cannot be started.
   python -m packet_counter.pipelines --json     the same for ui/server.js
 
 Host: "board" (the RK3566, NPU) or "pc" (a laptop/PC: ONNX Runtime or PyTorch); detected, or set with
-INDUSOPTIC_HOST. MODEL (environment) replaces the board model of rk_count.py pipelines (the board's test copy).
+INDUSOPTIC_HOST. MODEL (environment) replaces the board model of the "bag" pipeline (older test copies).
 Standard library only (Python 3.11+).
 """
 from __future__ import annotations
@@ -28,7 +28,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / "config" / "pipelines.json"
 
 HOSTS = ("board", "pc")
-UNITS = ("bag", "tray")
+UNITS = ("bag", "group", "tray")
 # runner -> what it implements: the modes it can count, whether it drives RS232, the options it takes and the
 # Python modules it needs per host
 RUNNERS = {
@@ -166,7 +166,7 @@ def load(path: Path | str = CONFIG) -> dict:
 
 def model_file(p: dict, host: str) -> str | None:
     f = p["model"].get(host)
-    if host == "board" and p["runner"] == "rk_count.py" and os.environ.get("MODEL"):
+    if host == "board" and p["id"] == "bag" and os.environ.get("MODEL"):
         f = os.environ["MODEL"]
     return f
 

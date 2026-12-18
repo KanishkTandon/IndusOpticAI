@@ -24,6 +24,27 @@
       "args": []
     },
     {
+      "id": "group",
+      "name": "Group count",
+      "unit": "group",
+      "mode": "post-pack",
+      "description": "Counts the packets in each group on the conveyor with the packet + tray model, the same way as the bag line (a group is decided when it has passed). For trying the second model on the board and on new cameras.",
+      "runner": "rk_count.py",
+      "model": {
+        "name": "Packet + tray model",
+        "detail": "YOLOX-Nano, 2 classes (packet, tray; packets counted), 416x256 input",
+        "board": "models/rknn/packet_yolox_group_nano_416x256_one_int8_mmse_rk3566.rknn",
+        "pc": "models/onnx/packet_yolox_group_nano_416x256_one.onnx"
+      },
+      "hosts": ["board", "pc"],
+      "sample": "sample/sample_h264.mp4",
+      "sample_note": "Conveyor sample, about 48 s, 9 bags of 30 packets",
+      "expected": 30,
+      "rs232": true,
+      "options": ["belt", "rotate"],
+      "args": []
+    },
+    {
       "id": "tray",
       "name": "Tray line",
       "unit": "tray",

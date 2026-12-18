@@ -91,7 +91,8 @@ run's CSV and log) and **System** (device health, RS232 adapter and inputs, mode
   RS232 on a pipeline without it, missing model files or runtimes). Choosing a model chooses its pipeline;
   if a run is active it restarts on the new pipeline with the same camera or video. The choice is kept in
   `state/settings.json`. Now: **Bag line** (Packet model, `rk_count.py`, board and PC) and **Tray line**
-  (Packet + tray model, `tray_count.py`, PC only).
+  (Packet + tray model, `tray_count.py`, PC only), and **Group count** (the packet + tray model through
+  `rk_count.py`, board and PC). Pipelines that cannot run on this kind of device are not shown.
 - **On a PC:** `PYTHON=<venv python> PORT=8094 node ui/server.js`. The bag pipeline runs `rk_count.py`
   through `pc/pc_counter.py` (ONNX Runtime instead of the NPU).
 - **RS232 output per result:** besides OK/reject (the decision), each result shows what happened to its
@@ -232,11 +233,11 @@ teacher used to re-label the tray frames:
 
 ### Test copy on the board (`/root/Test`, port 8082)
 
-A second copy of the app runs the packet + group model next to production, for trying it on new cameras:
-`http://<board-ip>:8082`. It uses the same code with these settings (see `board/indusoptic-test.service`):
+A second copy of the app runs next to production, for trying the models on new cameras:
+`http://<board-ip>:8082`. Choose the model on its Models page: **Bag line** (packet model) or **Group count**
+(packet + tray model; the decoder counts only its packet boxes, and groups are formed the same way as bags).
+It uses the same code with these settings (see `board/indusoptic-test.service`):
 
-- `MODEL=/root/Test/models/rknn/packet_yolox_group_nano_416x256_one_int8_mmse_rk3566.rknn`. The decoder
-  counts only the packet boxes of a packet + group model; bags are grouped the same way as in production.
 - `TEST_MODE=1`: RS232 is never used, so the test copy cannot pulse the line's lamps. The page shows a
   TEST badge and the model name.
 - `NO_RESUME=1`: it never starts counting by itself after a reboot.

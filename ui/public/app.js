@@ -271,7 +271,9 @@ function applyState(st) {
 function renderPipelines() {
   const box = $('pipeCards');
   box.innerHTML = '';
-  for (const p of pipes.pipelines) {
+  const here = pipes.pipelines.filter((p) => !pipes.host || p.hosts.includes(pipes.host)); // others cannot run here
+  const elsewhere = pipes.pipelines.filter((p) => !here.includes(p));
+  for (const p of here) {
     const on = p.id === pipes.active;
     const c = el('section', 'card pcard' + (on ? ' active' : '') + (p.available ? '' : ' off'));
     const top = el('div', 'ptop');
@@ -302,7 +304,8 @@ function renderPipelines() {
     box.append(c);
   }
   const host = pipes.host === 'board' ? 'the RK3566 board' : 'a PC';
-  $('hostNote').textContent = `This device is ${host}.` + (pipes.testMode ? ' Test copy: RS232 is never used.' : '');
+  $('hostNote').textContent = `This device is ${host}.` + (pipes.testMode ? ' Test copy: RS232 is never used.' : '')
+    + (elsewhere.length ? ` Not shown, they run elsewhere: ${elsewhere.map((p) => `${p.name} (${p.model.name}, ${p.hosts.join('/')} only)`).join(', ')}.` : '');
 }
 
 async function choosePipeline(p, btn) {

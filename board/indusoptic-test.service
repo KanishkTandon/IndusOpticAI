@@ -1,5 +1,5 @@
 [Unit]
-Description=IndusOpticAI TEST copy (/root/Test, packet + group model, port 8082, no RS232)
+Description=IndusOpticAI TEST copy (/root/Test, both models, port 8082, no RS232)
 After=network-online.target
 Wants=network-online.target
 
@@ -8,9 +8,9 @@ Type=simple
 WorkingDirectory=/root/Test
 ExecStart=/usr/local/bin/node /root/Test/ui/server.js
 Environment=PORT=8082
-Environment=MODEL=/root/Test/models/rknn/packet_yolox_group_nano_416x256_one_int8_mmse_rk3566.rknn
 Environment=TEST_MODE=1
-Environment="APP_TITLE=TEST · packet + group model"
+# the model (bag line: packet model, group count: packet + tray model) is chosen on the page
+Environment="APP_TITLE=TEST copy"
 # never starts counting by itself after a reboot: the NPU stays free for the production line
 Environment=NO_RESUME=1
 # landscape feeds (camera mounted sideways) are turned upright before counting
