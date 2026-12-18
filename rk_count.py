@@ -128,13 +128,34 @@ def mpp_available() -> bool:
     return subprocess.run(["gst-inspect-1.0", "mppvideodec"], capture_output=True).returncode == 0
 
 
-def mpp_frames(src: str, H: int, W: int):
+def turn_code(mode: str, h: int, w: int):
+    """OpenCV rotate code for a frame of size h x w, or None: --rotate auto turns landscape frames (w > h) upright
+    (90 degrees clockwise); cw / ccw always turn; none never does."""
+    import cv2
+    if mode == "none" or mode == "auto" and w <= h:
+        return None
+    return cv2.ROTATE_90_COUNTERCLOCKWISE if mode == "ccw" else cv2.ROTATE_90_CLOCKWISE
+
+
+def belt_area(s: str):
+    """--belt 'left,right' in percent of the frame width -> (left, right) as fractions."""
+    try:
+        a, b = (float(x) / 100 for x in s.split(","))
+    except ValueError:
+        raise argparse.ArgumentTypeError("use two percentages, e.g. 25,78")
+    if not 0 <= a < b <= 1:
+        raise argparse.ArgumentTypeError("left must be smaller than right, both 0-100")
+    return a, b
+
+
+def mpp_frames(src: str, H: int, W: int, rotate: str = "none"):
     """Decode with the RK3566's video decoder (VPU, via GStreamer mppvideodec), which also scales the frame to the
     model's letterbox size and converts it to BGR in hardware (RGA): the CPU never touches full-size pixels.
 
-    Returns (frame iterator, fps, (nh, nw)); the iterator yields (bgr (nh, nw, 3), h, w, None) with h, w the size
-    of the original frame. Files and RTSP streams with H.264 / H.265 only; raises ValueError for anything else.
-    """
+    Returns (frame iterator, fps, (nh, nw), turn); the iterator yields (bgr (nh, nw, 3), h, w, None) with h, w the
+    size of the original frame. turn: the rotate code (turn_code) the caller applies to each small frame, or None;
+    when set, the frame is scaled for the turned letterbox so it fills the model input once turned.
+    Files and RTSP streams with H.264 / H.265 only; raises ValueError for anything else."""
     import fcntl
     import subprocess
 
@@ -153,7 +174,8 @@ def mpp_frames(src: str, H: int, W: int):
         probe.close()
     if codec not in ("h264", "hevc"):
         raise ValueError(f"codec {codec}")
-    r = letterbox_ratio((h, w), (H, W))
+    turn = turn_code(rotate, h, w)
+    r = letterbox_ratio((h, w), (W, H) if turn is not None else (H, W))
     nh, nw = int(h * r) // 4 * 4, int(w * r) // 2 * 2  # the same size Letterbox.into_i420 uses
     c = "264" if codec == "h264" else "265"
     if rtsp:
@@ -201,7 +223,7 @@ def mpp_frames(src: str, H: int, W: int):
             proc.kill()
             proc.wait()
             pipe.close()
-    return gen(), fps, (nh, nw)
+    return gen(), fps, (nh, nw), turn
 
 
 class LagMeter:
@@ -250,17 +272,17 @@ def reader_proc_pyav(args, shm, H, W, free_slots, q_in, info):
     cv2.setNumThreads(args.cv_threads)
     lb = Letterbox(H, W, np.ndarray((N_SLOTS, H, W, 3), np.uint8, buffer=shm.buf))
     prescaled = None  # (nh, nw) when the hardware decoder delivers letterboxed BGR frames
-    frames = None
+    frames, turn = None, None
     if args.decoder in ("auto", "mpp") and mpp_available():
         try:
-            frames, fps, prescaled = mpp_frames(args.source, H, W)
+            frames, fps, prescaled, turn = mpp_frames(args.source, H, W, args.rotate)
             first = next(frames)  # fall back to software decoding if the hardware path cannot start
             frames = itertools.chain([first], frames)
-            print(f"video decoder: hardware (Rockchip VPU), {first[2]}x{first[1]} -> {prescaled[1]}x{prescaled[0]}",
-                  flush=True)
+            print(f"video decoder: hardware (Rockchip VPU), {first[2]}x{first[1]} -> {prescaled[1]}x{prescaled[0]}"
+                  + (" (turned upright)" if turn is not None else ""), flush=True)
         except (ValueError, RuntimeError, OSError, StopIteration) as e:
             print(f"video decoder: hardware not used ({e}); using software decoding", flush=True)
-            frames, prescaled = None, None
+            frames, prescaled, turn = None, None, None
         except Exception as e:  # unreachable camera, bad link, unreadable file
             info.put(("error", f"cannot open the video source: {e}"))
             return
@@ -281,6 +303,9 @@ def reader_proc_pyav(args, shm, H, W, free_slots, q_in, info):
     # counting on a live source: a frame with no free buffer within one frame time is dropped (and counted in
     # `skipped`), so a backlog cannot build up.
     drop_when_busy = bool(prescaled) and live
+    # --rotate: a turned frame is letterboxed for the turned shape (lb_t: W x H canvas), then turned into the slot;
+    # only the small image is turned, so it costs next to nothing
+    lb_t, told = Letterbox(W, H, np.empty((1, W, H, 3), np.uint8)), None
     slot_wait = 1.0 / max(fps, 1.0)
     while not (args.max_frames and i >= args.max_frames):
         if pace:  # files: play at the video's own speed (streams and cameras are already real time)
@@ -323,10 +348,22 @@ def reader_proc_pyav(args, shm, H, W, free_slots, q_in, info):
                 continue
         else:
             k = free_slots.get()
-        if prescaled:
+        if not prescaled:
+            turn = turn_code(args.rotate, h, w)
+        if turn is not None and told != (h, w):
+            told = (h, w)
+            print(f"frames are {w}x{h}: turned upright to {h}x{w} before counting", flush=True)
+        if prescaled and turn is None:
             lb.buffers[k, :prescaled[0], :prescaled[1]] = yuv  # already letterboxed BGR from the hardware
-        else:
+        elif prescaled:
+            lb.buffers[k, :prescaled[1], :prescaled[0]] = cv2.rotate(yuv, turn)
+        elif turn is None:
             lb.into_i420(yuv, h, w, k)
+        else:
+            lb_t.into_i420(yuv, h, w, 0)
+            lb.buffers[k, :lb_t.nw, :lb_t.nh] = cv2.rotate(lb_t.buffers[0, :lb_t.nh, :lb_t.nw], turn)
+        if turn is not None:
+            h, w = w, h  # from here on the frame is the turned one
         busy += time.perf_counter() - s
         q_in.put((i, k, (h, w), time.perf_counter(), lag, skipped))
         i += 1
@@ -356,6 +393,9 @@ def reader_proc(args, shm, H, W, free_slots, q_in, info):
         ok, frame = cap.read()
         if not ok:
             break
+        turn = turn_code(args.rotate, *frame.shape[:2])
+        if turn is not None:
+            frame = cv2.rotate(frame, turn)
         lb.into(frame, k)
         busy += time.perf_counter() - s
         q_in.put((i, k, frame.shape[:2], time.perf_counter(), 0.0, 0))
@@ -393,8 +433,9 @@ class ViewWriter:
                 return
 
 
-def render_view(slot, hw, H, W, boxes, bags, counter, scale=2):
-    """Annotated view of one frame: the model's input image (enlarged), packet boxes and a label per bag."""
+def render_view(slot, hw, H, W, boxes, bags, counter, scale=2, belt=None):
+    """Annotated view of one frame: the model's input image (enlarged), packet boxes and a label per bag;
+    with belt (left, right as fractions of the width), the two edges of the counted area as yellow lines."""
     import cv2
 
     from packet_counter.rk_yolox import letterbox_ratio
@@ -402,6 +443,10 @@ def render_view(slot, hw, H, W, boxes, bags, counter, scale=2):
     nh, nw = min(H, int(hw[0] * r)), min(W, int(hw[1] * r))
     vis = cv2.resize(slot[:nh, :nw], (nw * scale, nh * scale), interpolation=cv2.INTER_LINEAR)
     k = r * scale
+    if belt:
+        for fx in belt:
+            x = int(fx * hw[1] * k)
+            cv2.line(vis, (x, 0), (x, vis.shape[0] - 1), (0, 220, 255), 1, cv2.LINE_AA)
     for tid, g, bb, full in bags:
         shown = counter.display(tid)
         if shown:
@@ -513,6 +558,9 @@ def post_proc(args, H, W, fps, q_out, info):
         lag_max = max(lag_max, lag)
         s = time.perf_counter()
         boxes, _ = decode(outs, hw, cfg.conf)
+        if args.belt:  # count the belt only: packets centred outside it (in a hand, on a table) are ignored
+            cx = (boxes[:, 0] + boxes[:, 2]) / 2
+            boxes = boxes[(cx >= args.belt[0] * hw[1]) & (cx <= args.belt[1] * hw[1])]
         bags = counter.update(i, boxes, hw[0])
         found = counter.finished(i)
         busy += time.perf_counter() - s
@@ -525,7 +573,7 @@ def post_proc(args, H, W, fps, q_out, info):
                   f"{g['frames_counted']} frames): part of a bag, not a bag", flush=True)
         last = i
         if view is not None and slot is not None:
-            jpg = render_view(slot, hw, H, W, boxes, bags, counter)
+            jpg = render_view(slot, hw, H, W, boxes, bags, counter, belt=args.belt)
             if jpg:
                 view.put(jpg)
         n_stats += 1
@@ -597,6 +645,12 @@ def main():
     ap.add_argument("--view-fd", type=int, default=0, help="write annotated JPEG frames to this file descriptor")
     ap.add_argument("--view-fps", type=float, default=15, help="annotated frames per second for --view-fd")
     ap.add_argument("--realtime", action="store_true", help="play video files at their own speed (for watching)")
+    ap.add_argument("--belt", type=belt_area, default=None,
+                    help="count only packets centred inside this part of the width (after --rotate), in percent "
+                         "from the left edge, e.g. '25,78'; default: the whole width")
+    ap.add_argument("--rotate", choices=("none", "auto", "cw", "ccw"), default="none",
+                    help="turn frames 90 degrees before counting: auto = landscape frames only (clockwise), "
+                         "cw / ccw = every frame, none = never (default)")
     ap.add_argument("--append", action="store_true", help="add to --csv instead of overwriting it (reconnects)")
     ap.add_argument("--first-bag-id", type=int, default=1, help="number of the first bag (continue after a reconnect)")
     ap.add_argument("--max-lag", type=float, default=5.0,
