@@ -498,31 +498,56 @@ def qput(q, item, *procs):
                 raise ChildDied(next(p.name for p in procs if not p.is_alive())) from None
 
 
+CSV_FIELDS = ["bag_id", "time_s", "decided_frame", "packet_count", "agreement", "frames_counted", "status",
+              "pulse", "output", "latency_ms", "output_ms", "datetime"]
+# pulse: the signal decided (ok / reject). output: what happened to it on the RS232 lines (sent, late, cut, lost,
+# expired, off = no RS232, stopped = the run was stopped first). latency_ms: frame read -> signal requested;
+# output_ms: signal requested -> line switched on (or given up).
+OUTPUT_NOTE = {"late": " (sent after the adapter came back)", "cut": " (cut short: the adapter dropped off)",
+               "lost": " (the adapter was gone: NOT signalled)",
+               "expired": " (waited too long behind other signals: NOT signalled)",
+               "stopped": " (the run was stopped before it was signalled)"}
+
+
 def emit(obj: dict):
     """One JSON event per line on stdout (for the UI)."""
     print(json.dumps(obj, default=str), flush=True)
 
 
+class Stopped(Exception):
+    """SIGTERM in the post process: the run was stopped."""
+
+
+def _stop_post(*_):
+    raise Stopped
+
+
 def post_proc(args, H, W, fps, q_out, info):
-    """Boxes -> bag counting -> RS232 pulses + CSV, per finished bag."""
-    signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    """Boxes -> bag counting -> RS232 pulses + CSV, per finished bag.
+
+    A bag is announced (event 'bag', output 'pending') as soon as it is decided. Its CSV row is written when the
+    RS232 output has reported what really happened to its signal (event 'output': sent / late / cut / lost /
+    expired), normally within the pulse length; without RS232 (--serial none) the output is 'off' and the row is
+    written at once. On Stop, bags still waiting for their output are written with output 'stopped'. The CSV
+    column 'pulse' is the signal decided (ok / reject); 'output' is what happened to it (audit F-011)."""
+    signal.signal(signal.SIGTERM, _stop_post)
     pin(args, "post")
     from packet_counter.counter import BagCounter, CountConfig
     from packet_counter.rk_yolox import YOLOXDecoder
     from packet_counter.rs232 import PulseOutput
 
+    done_q: queue.SimpleQueue = queue.SimpleQueue()  # (bag id, outcome, ms), from the pulse thread
     out = PulseOutput(args.serial, args.ok_pin, args.reject_pin, args.ok_ms, args.reject_ms, args.gap_ms,
                       dry_run=args.serial == "none", invert_pins=args.invert_pins, retry_s=args.pulse_retry_s,
-                      baud=args.serial_baud)
+                      baud=args.serial_baud, stale_s=args.pulse_stale_s,
+                      on_done=lambda ref, kind, outcome, ms: done_q.put((ref, outcome, ms)))
     decode = YOLOXDecoder(H, W)
     cfg = CountConfig(expected=args.expected, conf=args.conf)
     counter = BagCounter(cfg, fps=fps, first_id=args.first_bag_id)
     Path(args.csv).parent.mkdir(parents=True, exist_ok=True)
     new_file = not (args.append and os.path.exists(args.csv) and os.path.getsize(args.csv) > 0)
     f_csv = open(args.csv, "w" if new_file else "a", newline="")
-    w_csv = csv.DictWriter(f_csv, ["bag_id", "time_s", "decided_frame", "packet_count", "agreement",
-                                   "frames_counted", "status", "pulse", "latency_ms", "datetime"],
-                           extrasaction="ignore")
+    w_csv = csv.DictWriter(f_csv, CSV_FIELDS, extrasaction="ignore")
     if new_file:
         w_csv.writeheader()
     n_bags, n_ok, last_bag_id, busy, last = 0, 0, args.first_bag_id - 1, 0.0, 0  # totals only: memory stays flat
@@ -531,20 +556,49 @@ def post_proc(args, H, W, fps, q_out, info):
         emit({"type": "start", "source": args.source, "fps": fps, "expected": cfg.expected,
               "serial": out.port or args.serial, "ok_pin": out.pins["ok"], "reject_pin": out.pins["reject"]})
     t_stats, n_stats = time.perf_counter(), 0
+    pending: dict = {}   # bag id -> row waiting for its output result (a few at most)
+    outputs: dict = {}   # outcome -> bags
+
+    def write_row(r):
+        outputs[r["output"]] = outputs.get(r["output"], 0) + 1
+        w_csv.writerow(r)
+        f_csv.flush()
+        os.fsync(f_csv.fileno())  # on disk now: a power cut loses at most the bag being written
+
+    def settle(ref, outcome, ms):
+        r = pending.pop(ref, None)
+        if r is None:
+            return
+        r["output"], r["output_ms"] = outcome, ms
+        write_row(r)
+        if outcome != "sent":
+            print(f"bag {ref}: {r['pulse'].upper()} signal {outcome}" + OUTPUT_NOTE.get(outcome, ""), flush=True)
+        if args.events:
+            emit({"type": "output", "bag_id": ref, "pulse": r["pulse"], "output": outcome, "output_ms": ms})
+
+    def drain():
+        while True:
+            try:
+                settle(*done_q.get_nowait())
+            except queue.Empty:
+                return
 
     def report(found, t_frame):
         nonlocal n_bags, n_ok, last_bag_id
         for r in found:
-            r["pulse"] = out.send_result(r["status"], r["packet_count"], cfg.expected)
-            r["latency_ms"] = round((time.perf_counter() - t_frame) * 1000, 1)  # frame read -> pulse queued
+            r["pulse"] = out.send_result(r["status"], r["packet_count"], cfg.expected, ref=r["bag_id"])  # decided
+            r["latency_ms"] = round((time.perf_counter() - t_frame) * 1000, 1)  # frame read -> signal requested
             r["datetime"] = time.strftime("%Y-%m-%d %H:%M:%S")
             n_bags, n_ok, last_bag_id = n_bags + 1, n_ok + (r["pulse"] == "ok"), r["bag_id"]
             if r.get("unseen"):
                 print(f"bag {r['bag_id']} passed without ever being fully in view ({r['packet_count']} packets at "
                       "most): CHECK", flush=True)
-            w_csv.writerow(r)
-            f_csv.flush()
-            os.fsync(f_csv.fileno())  # on disk now: a power cut loses at most the bag being written
+            if out.dry_run:
+                r["output"], r["output_ms"] = "off", ""
+                write_row(r)
+            else:
+                r["output"], r["output_ms"] = "pending", ""
+                pending[r["bag_id"]] = r
             if args.events:
                 emit({"type": "bag", **r})
             elif not args.quiet:
@@ -553,48 +607,60 @@ def post_proc(args, H, W, fps, q_out, info):
                       flush=True)
 
     lag_max, skipped, n_ignored, n_unseen = 0.0, 0, 0, 0
-    while (item := q_out.get()) is not None:
-        i, outs, hw, t_frame, slot, lag, skipped = item
-        lag_max = max(lag_max, lag)
-        s = time.perf_counter()
-        boxes, _ = decode(outs, hw, cfg.conf)
-        if args.belt:  # count the belt only: packets centred outside it (in a hand, on a table) are ignored
-            cx = (boxes[:, 0] + boxes[:, 2]) / 2
-            boxes = boxes[(cx >= args.belt[0] * hw[1]) & (cx <= args.belt[1] * hw[1])]
-        bags = counter.update(i, boxes, hw[0])
-        found = counter.finished(i)
-        busy += time.perf_counter() - s
+    try:
+        while (item := q_out.get()) is not None:
+            drain()
+            i, outs, hw, t_frame, slot, lag, skipped = item
+            lag_max = max(lag_max, lag)
+            s = time.perf_counter()
+            boxes, _ = decode(outs, hw, cfg.conf)
+            if args.belt:  # count the belt only: packets centred outside it (in a hand, on a table) are ignored
+                cx = (boxes[:, 0] + boxes[:, 2]) / 2
+                boxes = boxes[(cx >= args.belt[0] * hw[1]) & (cx <= args.belt[1] * hw[1])]
+            bags = counter.update(i, boxes, hw[0])
+            found = counter.finished(i)
+            busy += time.perf_counter() - s
+            n_unseen += sum(1 for r in found if r.get("unseen"))
+            report(found, t_frame)
+            while counter.ignored:
+                g = counter.ignored.pop()
+                n_ignored += 1
+                print(f"ignored a short-lived group of {g['packets']} packets (frame {g['frame']}, seen fully in "
+                      f"{g['frames_counted']} frames): part of a bag, not a bag", flush=True)
+            last = i
+            if view is not None and slot is not None:
+                jpg = render_view(slot, hw, H, W, boxes, bags, counter, belt=args.belt)
+                if jpg:
+                    view.put(jpg)
+            n_stats += 1
+            if args.events and time.perf_counter() - t_stats >= 0.5:
+                now = time.perf_counter()
+                emit({"type": "stats", "frame": i, "fps": round(n_stats / (now - t_stats), 1),
+                      "packets_visible": int(len(boxes)), "bags_visible": len(bags), "pulse_errors": out.errors,
+                      "port_reopens": out.reopens, "port_drops": out.drops, "pulses_late": out.late,
+                      "pulses_cut": out.cut, "pulses_expired": out.expired, "lag_s": round(lag_max, 2),
+                      "skipped": skipped, "ignored": n_ignored, "unseen": n_unseen, "rs232": out.health()})
+                t_stats, n_stats, lag_max = now, 0, 0.0
+        found = counter.finished(last, flush=True)
         n_unseen += sum(1 for r in found if r.get("unseen"))
-        report(found, t_frame)
-        while counter.ignored:
-            g = counter.ignored.pop()
-            n_ignored += 1
-            print(f"ignored a short-lived group of {g['packets']} packets (frame {g['frame']}, seen fully in "
-                  f"{g['frames_counted']} frames): part of a bag, not a bag", flush=True)
-        last = i
-        if view is not None and slot is not None:
-            jpg = render_view(slot, hw, H, W, boxes, bags, counter, belt=args.belt)
-            if jpg:
-                view.put(jpg)
-        n_stats += 1
-        if args.events and time.perf_counter() - t_stats >= 0.5:
-            now = time.perf_counter()
-            emit({"type": "stats", "frame": i, "fps": round(n_stats / (now - t_stats), 1),
-                  "packets_visible": int(len(boxes)), "bags_visible": len(bags), "pulse_errors": out.errors,
-                  "port_reopens": out.reopens, "port_drops": out.drops, "pulses_late": out.late, "pulses_cut": out.cut,
-                  "lag_s": round(lag_max, 2), "skipped": skipped,
-                  "ignored": n_ignored, "unseen": n_unseen})
-            t_stats, n_stats, lag_max = now, 0, 0.0
-    found = counter.finished(last, flush=True)
-    n_unseen += sum(1 for r in found if r.get("unseen"))
-    report(found, time.perf_counter())
-    out.close()
+        report(found, time.perf_counter())
+        out.close()  # waits for the signals still queued
+        drain()
+        for ref in list(pending):  # not expected: every queued signal reports before close() returns
+            settle(ref, "unconfirmed", "")
+    except Stopped:  # Stop: bags still waiting for their output are written as such; outputs back to idle
+        out.close(wait=False)
+        drain()
+        for ref in list(pending):
+            settle(ref, "stopped", "")
+        f_csv.close()
+        return
     f_csv.close()
     if args.events:
         emit({"type": "done", "frames": last + 1, "bags": n_bags, "ok": n_ok, "reject": n_bags - n_ok,
               "pulses_sent": out.sent, "pulse_errors": out.errors, "pulses_late": out.late, "pulses_cut": out.cut,
-              "port_drops": out.drops, "skipped": skipped, "ignored": n_ignored, "unseen": n_unseen,
-              "last_bag_id": last_bag_id, "csv": args.csv})
+              "pulses_expired": out.expired, "port_drops": out.drops, "skipped": skipped, "ignored": n_ignored,
+              "unseen": n_unseen, "outputs": outputs, "last_bag_id": last_bag_id, "csv": args.csv})
     info.put(("post", busy, (n_bags, n_ok), out.sent, out.pins, out.errors, out.port))
 
 
@@ -626,6 +692,8 @@ def main():
     ap.add_argument("--ok-ms", type=int, default=100, help="OK (green) pulse length")
     ap.add_argument("--reject-ms", type=int, default=1200, help="reject (red) pulse length")
     ap.add_argument("--gap-ms", type=int, default=200, help="minimum gap between two pulses")
+    ap.add_argument("--pulse-stale-s", type=float, default=5.0,
+                    help="a signal that waited longer than this behind other signals is dropped, not sent late")
     ap.add_argument("--pulse-retry-s", type=float, default=3.0,
                     help="a pulse lost to an adapter dropout is sent again if the adapter is back within this time")
     ap.add_argument("--serial-baud", type=int, default=0,
