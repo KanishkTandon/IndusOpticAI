@@ -15,9 +15,13 @@ been changed yet.
 | F-018 | The UI kept every bag in memory during a long run | **Already fixed on dev** | It keeps the newest 200; the CSV has all of them |
 | F-007 | The PC path had no model to run | **Fixed** | The bag pipeline runs on a PC with the ONNX model |
 | F-005 | Requirements files were missing packages | **Fixed** | Pillow and the PC runtime packages are listed |
-| F-016 | The <50 ms input-to-output time is not measured | **Partly** | The software part (decision to lamp on) is now measured per result |
+| F-016 | The <50 ms input-to-output time is not measured | **Partly** | Measured on the board: about 20 ms from frame to decision; decision to lamp is recorded per result |
 | F-013 | The DCD input (pre-pack presence trigger) is not watched | **Partly** | DCD and DSR are read and shown; using them as a trigger needs decisions (below) |
-| F-003, F-004, F-006, F-008, F-010, F-015, F-019 | Model provenance, board runtime, README claims, wiring, benchmark tool, tracker, pre-pack data | **Open** | Need the board, the line, data or an owner decision |
+| F-010 | The board speed-test tool decoded the current models wrongly | **Fixed** | It now uses the production decoder; measured on the board (below) |
+| F-004 | The board's installed software was not recorded | **Recorded** | Versions below; they match `requirements-board.txt` |
+| F-006 | README speed numbers were not backed by current measurements | **Partly** | Speed re-measured on the board (below); accuracy needs labelled frames, RS232 needs the wiring |
+| F-003 | The board model has no reproducible conversion record | **Partly** | Model checksums recorded; the conversion (tool version, calibration images) still needs writing down |
+| F-008, F-015, F-019 | RS232 wiring, tracker, pre-pack data | **Open** | Need the line, footage or an owner decision |
 
 F-001 and F-009 were closed by the audit itself; F-002 was already resolved.
 
@@ -56,9 +60,34 @@ The choice is remembered across restarts.
 processes check each other every 0.5 s, and the UI restarts a stream that stops sending frames. New
 `tests/test_supervision.py` proves that a dead worker is noticed rather than waited on forever.
 
-**F-016 (part): signal timing.** `output_ms` is the time from the decision to the lamp switching on. It is
-about 6 ms decision latency plus the RS232 write. The camera-to-decision part and the physical lamp still need
-measuring on the line.
+**F-016 (part): signal timing.** Each result records `latency_ms` (frame read to decision, about 20 ms on the
+board, 23 ms at most on the sample) and `output_ms` (decision to lamp switched on). Still to measure on the
+line: the camera and network delay before the frame is read, and the lamp itself.
+
+**F-010: board speed-test tool.** `rknn_bench.py` now reads and decodes YOLOX models exactly like the counter:
+rectangular inputs such as 416x256, the 1/3/9-output exports, and 2-class models. Without labelled test frames
+it measures speed only. On the board (18 Dec 2026, NPU 800 MHz, sample video, production idle):
+
+| Model | Model alone | Full pipeline (threaded) | Sample bags |
+|---|---|---|---|
+| Packet model (production) | 12.4 ms, 81 fps | 51 fps | 9 × 30, all OK |
+| Packet + tray model | 12.7 ms, 79 fps | 51 fps | first bag 31 (OVER), then 8 × 30 |
+
+At real speed (30 fps) in the UI, both models counted every sample unit as 30. The SoC went from 44 to 61 °C
+during the full-speed test.
+
+**F-004: board software (18 Dec 2026).**
+- System: Armbian 25.11 (Ubuntu 24.04 noble), kernel 6.1.115-vendor-rk35xx, RKNPU driver 0.9.8.
+- Python 3.12.3: rknn-toolkit-lite2 2.5.0, numpy 2.2.6, OpenCV 4.12.0, PyAV 19.1.0, pyserial 3.5. These are in
+  `site/`, started by `py.sh`.
+- Node.js 24.16.0.
+- Hardware decoding: librockchip-mpp1 1.5.0, librga2 2.2.0, gstreamer1.0-rockchip1 1.14.
+
+**F-003 (part): model checksums (sha256).**
+- `packet_yolox_nano_416x256_one_int8_mmse_rk3566.rknn`: `5a4f5fae3e86…70714`.
+- `packet_yolox_group_nano_416x256_one_int8_mmse_rk3566.rknn`: `59b3729ffaf1…6b6c2`.
+
+The System page shows these checksums live.
 
 **F-013 (part): DCD/DSR inputs.** These are read with every health report and shown on the System page as
 Input DI1 and DI2. Using DCD as the "tray present" trigger needs answers first: which edge it uses, what
@@ -69,11 +98,10 @@ model is missing. The requirements files now list Pillow and the PC runtime pack
 
 ## Still open (needs someone or something other than code)
 
-- **F-003:** a reproducible RKNN conversion record for the production model (calibration images, tool version).
-- **F-004:** check the Python and RKNN versions actually installed on the board.
-- **F-006:** re-measure the README's fps, accuracy and RS232 numbers on the board and replace them.
+- **F-003:** write down how the production model was converted: rknn-toolkit2 version, calibration images and
+  settings.
+- **F-006:** accuracy on labelled board frames, and the RS232 numbers on the real wiring.
 - **F-008:** test the RS232 lamps on the production wiring.
-- **F-010:** fix `rknn_bench.py` for the newer model formats. A small code fix, not done yet.
 - **F-015:** a better tracker for fast or occluded bags. Needs labelled line footage to prove it is better.
 - **F-019:** pre-pack (tray) footage with counted ground truth.
 
@@ -88,12 +116,16 @@ model is missing. The requirements files now list Pillow and the PC runtime pack
 - Wrong input was refused: an unknown pipeline, a file path outside `results/`, and a video path outside
   `uploads/`.
 
-## To deploy on the board (not done)
+## On the board (test copy, 18 Dec 2026)
 
-Copy `config/`, `packet_counter/`, `rk_count.py` and `ui/` to the board. Then check the pipelines with:
+The new app runs in the board's test copy (`/root/Test`, port 8082); production (`/root/packetcounter`, port
+8080) was not changed. The old test copy is saved in `/root/Test_backup_20261218.tgz`.
 
-```
-./py.sh -m packet_counter.pipelines
-```
+- `./py.sh -m packet_counter.pipelines`: Bag line ready, Group count ready, and Tray line "PC only", which is
+  correct.
+- All tests pass on the board.
+- In the UI, the bag sample ran and then switched to the packet + tray model mid-run. It restarted on Group
+  count by itself: 9 groups × 30, all OK. History and System showed both runs, the temperature and both model
+  checksums.
 
-The Bag line should say "ready". The Tray line will say "PC only", which is expected.
+To move production to it later, copy the same files to `/root/packetcounter` and restart `indusoptic-ui`.
