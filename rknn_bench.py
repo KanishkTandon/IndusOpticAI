@@ -1,10 +1,15 @@
-﻿"""Benchmark the packet detector on a Rockchip board: NPU (RKNN) and CPU (ONNX Runtime).
+"""Benchmark the packet detector on a Rockchip board: NPU (RKNN) and CPU (ONNX Runtime).
 
 For each model: latency / fps of the model alone, accuracy on the held-out test frames,
 and optionally the full bag-counting pipeline on a video.
 
   python3 rknn_bench.py --rknn models/rknn/*.rknn --onnx models/onnx/*.onnx --out results/rk3566.md
   python3 rknn_bench.py --rknn models/rknn/packet_rfdetr_n_384_int8_rk3566.rknn --pipeline sample/sample_h264.mp4
+
+YOLOX models (name contains _yolox_) are read and decoded exactly as rk_count.py does (packet_counter.rk_yolox):
+rectangular inputs (416x256 in the name), the 1-, 3- and 9-output exports with raw logits, and 2-class
+packet + group models (packet boxes only). Without the labelled test frames (--test-dir) the accuracy columns
+are left out and the speed is measured on a frame of the --pipeline video.
 """
 from __future__ import annotations
 
@@ -33,8 +38,9 @@ class RKNNDetector:
         self.rk = RKNNLite(verbose=False)
         assert self.rk.load_rknn(path) == 0, f"load_rknn failed: {path}"
         assert self.rk.init_runtime() == 0, "init_runtime failed (NPU driver / librknnrt?)"
-        self.res = int(Path(path).stem.split("_")[3])  # packet_rfdetr_<m>_<size>_<dtype>_<platform>
         self.name = "NPU " + Path(path).stem
+        if "_yolox_" not in Path(path).stem:
+            self.res = int(Path(path).stem.split("_")[3])  # packet_rfdetr_<m>_<size>_<dtype>_<platform>
 
     def prepare(self, bgr):
         small = cv2.resize(bgr, (self.res, self.res), interpolation=cv2.INTER_LINEAR)
@@ -90,7 +96,7 @@ class ONNXDetector:
         so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
         self.sess = ort.InferenceSession(path, so, providers=["CPUExecutionProvider"])
         self.inp = self.sess.get_inputs()[0].name
-        self.res = int(self.sess.get_inputs()[0].shape[-1])
+        self.res = self.sess.get_inputs()[0].shape[-1]
         self.name = "CPU " + Path(path).stem + " fp32 (onnxruntime)"
 
     def prepare(self, bgr):
@@ -103,72 +109,36 @@ class ONNXDetector:
 
 
 class YOLOXMixin:
-    """YOLOX raw outputs (1, anchors, 4 + 1 + classes): box offsets, objectness, class scores.
-    Input: BGR frame letterboxed top-left into SxS, padded with 114, 0-255."""
+    """YOLOX as rk_count.py runs it (audit F-010): the production letterbox (top-left, padded with 114, BGR
+    0-255) and the production decoder (packet_counter.rk_yolox.YOLOXDecoder: 1 / 3 / 9 raw-logit outputs,
+    packet class only for packet + group models). Input HxW from the model file name or the ONNX input."""
 
     nms_iou = 0.5
-    num_classes = 1  # packet
 
-    def setup_yolox(self, S):
-        self.res = S
-        grids, strides = [], []
-        for st in (8, 16, 32):
-            n = S // st
-            yv, xv = np.meshgrid(np.arange(n), np.arange(n), indexing="ij")
-            grids.append(np.stack([xv, yv], -1).reshape(-1, 2))
-            strides.append(np.full((n * n, 1), st))
-        self.grid = np.concatenate(grids).astype(np.float32)
-        self.stride = np.concatenate(strides).astype(np.float32)
+    def setup_yolox(self, H, W):
+        from packet_counter.rk_yolox import Letterbox, YOLOXDecoder
+        self.H, self.W, self.res = H, W, f"{H}x{W}"  # as in the file names
+        self.lb = Letterbox(H, W, n=1)
+        self.dec = YOLOXDecoder(H, W, self.nms_iou)
 
     def letterbox(self, bgr):
-        h, w = bgr.shape[:2]
-        self.ratio = r = min(self.res / h, self.res / w)
-        canvas = np.full((self.res, self.res, 3), 114, np.uint8)
-        canvas[: int(h * r), : int(w * r)] = cv2.resize(bgr, (int(w * r), int(h * r)), interpolation=cv2.INTER_LINEAR)
-        return canvas
+        return self.lb.into(bgr, 0)[0].copy()  # a copy: the threaded pipeline letterboxes the next frame meanwhile
 
     def detect(self, bgr, threshold):
-        x = self.prepare(bgr)
-        return self.postprocess(self.run(x), bgr.shape[1], bgr.shape[0], threshold, self.ratio)
+        return self.postprocess(self.run(self.prepare(bgr)), bgr.shape[:2], threshold)
 
-    def postprocess(self, outs, W, H, threshold, ratio):
-        """Model outputs -> boxes (xyxy, original-frame pixels) and scores. Thread-safe (no self state)."""
-        n = self.grid.shape[0]
-        if len(outs) == 9:  # split model: reg/obj/cls logits per level, sigmoid here
-            def rows(t, c):
-                t = np.asarray(t, np.float32)
-                return t[0].reshape(c, -1).T if t.shape[1] == c else t.reshape(-1, c)  # NCHW or NHWC
-            per_level = []
-            for k in range(3):
-                reg, obj, cls = outs[3 * k: 3 * k + 3]
-                per_level.append(np.concatenate([rows(reg, 4), 1 / (1 + np.exp(-rows(obj, 1))),
-                                                 1 / (1 + np.exp(-rows(cls, self.num_classes)))], 1))
-            out = np.concatenate(per_level)
-        else:
-            out = np.asarray(outs[0], np.float32)
-            # (1, anchors, 6) as exported; accept a channels-first (1, 6, anchors) layout too
-            out = out.reshape(n, -1) if out.shape[-1] != n else out.reshape(-1, n).T
-        scores = out[:, 4] * out[:, 5:].max(axis=1)
-        keep = scores > threshold
-        o, s = out[keep], scores[keep]
-        if not len(s):
-            return np.zeros((0, 4), np.float32), np.zeros(0, np.float32)
-        xy = (o[:, :2] + self.grid[keep]) * self.stride[keep]
-        wh = np.exp(np.clip(o[:, 2:4], -10, 10)) * self.stride[keep]
-        xywh = np.concatenate([xy - wh / 2, wh], 1) / ratio
-        idx = np.array(cv2.dnn.NMSBoxes(xywh.tolist(), s.tolist(), threshold, self.nms_iou)).reshape(-1)
-        xyxy = np.concatenate([xywh[idx, :2], xywh[idx, :2] + xywh[idx, 2:]], 1)
-        xyxy = np.clip(xyxy, 0, [W, H, W, H]).astype(np.float32)
-        order = np.argsort(-s[idx])
-        return xyxy[order], s[idx][order]
+    def postprocess(self, outs, frame_hw, threshold):
+        """Model outputs -> boxes (xyxy, frame pixels) and scores, sorted by score. Thread-safe."""
+        return self.dec(outs, frame_hw, threshold)
 
 
 class YOLOXRKNN(YOLOXMixin, RKNNDetector):
     """YOLOX on the NPU: input BGR uint8 NHWC (no normalisation); decode + NMS on the CPU."""
 
     def __init__(self, path):
-        RKNNDetector.__init__(self, path)  # name packet_yolox_<m>_<size>_<dtype>_<platform>
-        self.setup_yolox(self.res)
+        from packet_counter.rk_yolox import input_size_from_name
+        RKNNDetector.__init__(self, path)  # name packet_yolox_<m>_<H>x<W>_<outputs>_<dtype>_..._<platform>
+        self.setup_yolox(*input_size_from_name(path))
 
     def prepare(self, bgr):
         return np.ascontiguousarray(self.letterbox(bgr)[None])
@@ -178,8 +148,11 @@ class YOLOXONNX(YOLOXMixin, ONNXDetector):
     """YOLOX raw model on the board's CPU (ONNX Runtime fp32), for comparison with the NPU."""
 
     def __init__(self, path, threads):
+        from packet_counter.rk_yolox import input_size_from_name
         ONNXDetector.__init__(self, path, threads)
-        self.setup_yolox(self.res)
+        shape = self.sess.get_inputs()[0].shape  # (1, 3, H, W); a dynamic size is read from the name
+        H, W = (shape[2], shape[3]) if all(isinstance(s, int) for s in shape[2:]) else input_size_from_name(path)
+        self.setup_yolox(H, W)
 
     def prepare(self, bgr):
         return np.ascontiguousarray(self.letterbox(bgr).transpose(2, 0, 1)[None], dtype=np.float32)
@@ -278,7 +251,6 @@ def pipeline_threaded(det, video, conf, max_frames):
     cfg = CountConfig(conf=conf)
     fps, W, H, frames = open_video(video)
     counter = BagCounter(cfg, fps=fps)
-    ratio = min(det.res / H, det.res / W)
     q_in, q_out = queue.Queue(maxsize=4), queue.Queue(maxsize=4)
     n_done = [0]
 
@@ -291,7 +263,7 @@ def pipeline_threaded(det, video, conf, max_frames):
 
     def poster():
         while (outs := q_out.get()) is not None:
-            boxes, _ = det.postprocess(outs, W, H, conf, ratio)
+            boxes, _ = det.postprocess(outs, (H, W), conf)
             counter.update(n_done[0], boxes, H)
             n_done[0] += 1
 
@@ -351,7 +323,20 @@ def main():
     args = ap.parse_args()
 
     test_dir = Path(args.test_dir)
-    sample = cv2.imread(str(sorted(test_dir.glob("*.jpg"))[0]))
+    jpgs = sorted(test_dir.glob("*.jpg"))
+    accuracy = bool(jpgs) and (test_dir / "_annotations.coco.json").is_file()
+    if jpgs:
+        sample = cv2.imread(str(jpgs[0]))
+    elif args.pipeline:  # no labelled frames on this machine: time the model on a frame of the video
+        cap = cv2.VideoCapture(args.pipeline)
+        for _ in range(30):
+            ok, sample = cap.read()
+        cap.release()
+        assert ok, f"cannot read {args.pipeline}"
+    else:
+        ap.error(f"no test frames in {test_dir}: give --test-dir or --pipeline")
+    if not accuracy:
+        print(f"no labelled test frames in {test_dir}: speed only, no accuracy", flush=True)
     def make_rknn(p):
         if "_yolox_" in p:
             return YOLOXRKNN(p)
@@ -367,7 +352,8 @@ def main():
             det = make()
             r = dict(model=det.name, input=det.res, size_mib=round(os.path.getsize(path) / 2**20, 1))
             r.update(speed(det, sample, args.iters))
-            r.update(evaluate(det, test_dir, args.conf))
+            if accuracy:
+                r.update(evaluate(det, test_dir, args.conf))
             if args.pipeline:
                 r.update(pipeline(det, args.pipeline, args.conf, args.max_frames))
                 if args.threaded and isinstance(det, YOLOXMixin):
@@ -392,7 +378,8 @@ def main():
             continue
         ms = f"{r['model_ms']}" + (f" ({r['npu_backbone_ms']} NPU + {r['cpu_head_ms']} CPU)" if "npu_backbone_ms" in r else "")
         line = (f"| {r['model']} | {r['input']} | {r['size_mib']} | {ms} | {r['model_fps']} | {r['preprocess_ms']} | "
-                f"{r['precision']} | {r['recall']} | {r['f1']} | {r['exact_count']} | {r['count_mae']} |")
+                + " | ".join(str(r.get(k, "-")) for k in ("precision", "recall", "f1", "exact_count", "count_mae"))
+                + " |")
         if args.pipeline:
             line += f" {r.get('pipeline_fps')} | {r.get('bags')} |"
         if args.threaded:
