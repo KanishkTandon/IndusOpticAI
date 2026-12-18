@@ -7,7 +7,14 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import serial  # noqa: E402
+try:
+    import serial  # noqa: E402
+except ImportError:  # no pyserial here (e.g. a PC): the adapter is simulated anyway, only the exception is needed
+    import types
+    serial = types.ModuleType("serial")
+    serial.SerialException = type("SerialException", (OSError,), {})
+    serial.Serial = None
+    sys.modules["serial"] = serial
 
 import packet_counter.rs232 as rs  # noqa: E402
 
@@ -52,6 +59,11 @@ class FakeSerial:
     def dsr(self):
         self._check()
         return False
+
+    @property
+    def cd(self):  # DI1 (pin 1)
+        self._check()
+        return True
 
     def __setattr__(self, name, value):
         if name in ("dtr", "rts"):
@@ -153,9 +165,89 @@ def test_no_late_pulses_when_retry_off():
     out.close()
 
 
+# --- audit F-011 / F-012: each pulse's real outcome is reported against its bag, stale pulses are dropped
+
+def outcomes(**kw):
+    got = []
+    out = make(on_done=lambda ref, kind, outcome, wait_ms: got.append((ref, kind, outcome, wait_ms)), **kw)
+    return out, got
+
+
+def test_outcome_sent():
+    out, got = outcomes()
+    assert out.send_result("OK", 30, 30, ref=7) == "ok"       # the decided signal, returned at once
+    assert wait_for(lambda: len(got) == 1)
+    ref, kind, outcome, wait_ms = got[0]
+    assert (ref, kind, outcome) == (7, "ok", "sent"), got
+    assert 0 <= wait_ms < 200, wait_ms                        # request -> switch-on
+    out.close()
+
+
+def test_outcome_late_then_lost():
+    out, got = outcomes(retry_s=1.0)
+    usb.drop()
+    out.pulse("reject", ref=1)
+    assert wait_for(lambda: len(got) == 1, 3)
+    assert got[0][2] == "lost", got
+    out.pulse("reject", ref=2)
+    time.sleep(0.4)
+    usb.back()
+    assert wait_for(lambda: len(got) == 2, 3)
+    assert got[1][:3] == (2, "reject", "late"), got
+    out.close()
+
+
+def test_outcome_cut():
+    out, got = outcomes()
+    out.pulse("reject", ref=3)
+    time.sleep(0.04)
+    usb.drop()
+    assert wait_for(lambda: len(got) == 1, 3)
+    assert got[0][2] == "cut", got
+    usb.back()
+    out.close()
+
+
+def test_stale_pulse_expires():
+    """A pulse stuck behind others for longer than stale_s is dropped, not sent late (F-012)."""
+    out, got = outcomes(stale_s=0.15)
+    for ref in range(1, 5):                                   # 4 rejects of 100 ms + 20 ms gaps, queued at once
+        out.pulse("reject", ref=ref)
+    assert wait_for(lambda: len(got) == 4, 5)
+    by_ref = {r: o for r, _, o, _ in got}
+    assert by_ref[1] == "sent" and by_ref[2] == "sent", got  # waited 0 and ~0.12 s
+    assert by_ref[3] == "expired" and by_ref[4] == "expired", got
+    assert out.expired == 2 and out.errors == 2 and out.sent == 2, (out.expired, out.errors, out.sent)
+    out.close()
+
+
+def test_dry_run_reports_off_and_health():
+    got = []
+    out = rs.PulseOutput("none", dry_run=True, ok_ms=10, reject_ms=10, gap_ms=0,
+                         on_done=lambda ref, kind, outcome, wait_ms: got.append((ref, outcome)))
+    out.pulse("ok", ref=5)
+    assert wait_for(lambda: got == [(5, "off")]), got
+    assert out.health()["off"] is True
+    out.close()
+
+
+def test_health_shows_port_state():
+    out = make()
+    h = out.health()
+    assert h["open"] and h["port"] == BY_ID and h["inputs"] == {"DI1": True, "DI2": False}, h
+    usb.drop()
+    assert wait_for(lambda: not out.health()["open"], 2)
+    assert "error" in out.health()
+    usb.back()
+    assert wait_for(lambda: out.health()["open"], 2)
+    out.close()
+
+
 if __name__ == "__main__":
     for f in (test_normal_pulse, test_drop_then_back_resends, test_drop_mid_run_watcher_reopens,
-              test_adapter_stays_away_pulse_lost, test_drop_while_on_not_doubled, test_no_late_pulses_when_retry_off):
+              test_adapter_stays_away_pulse_lost, test_drop_while_on_not_doubled, test_no_late_pulses_when_retry_off,
+              test_outcome_sent, test_outcome_late_then_lost, test_outcome_cut, test_stale_pulse_expires,
+              test_dry_run_reports_off_and_health, test_health_shows_port_state):
         f()
         print(f.__name__, "ok")
     print("all passed")

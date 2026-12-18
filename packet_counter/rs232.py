@@ -22,6 +22,17 @@ the adapter resets): it counts as sent, and in `cut`. `drops`, `late` and `reope
 If the reject output ever drives something mechanical (a gate, a kicker) set retry_s to 0: a late pulse would
 act on the wrong bag.
 device="auto" picks the first USB serial port.
+
+What happened to each pulse is reported (audit F-011: a requested pulse is not a sent pulse). pulse() and
+send_result() take a reference (the bag id); when the pulse is finished, on_done(ref, kind, outcome, wait_ms) is
+called from the pulse thread with outcome:
+  sent     switched on and off on time
+  late     sent after the adapter came back (within retry_s)
+  cut      switched on, but the adapter dropped off before the switch-off (not sent again)
+  lost     could not be switched on within retry_s (adapter gone)
+  expired  waited longer than stale_s in the queue behind other pulses: dropped rather than sent late
+  off      dry run (no RS232)
+wait_ms is the time from the request to the switch-on (or to giving up). health() gives the port's state.
 """
 from __future__ import annotations
 
@@ -47,13 +58,15 @@ def find_port() -> str | None:
 
 class PulseOutput:
     def __init__(self, device="auto", ok_pin=7, reject_pin=4, ok_ms=100, reject_ms=500, gap_ms=100,
-                 dry_run=False, invert_pins=(), retry_s=3.0, baud=BAUD_RATE):
+                 dry_run=False, invert_pins=(), retry_s=3.0, baud=BAUD_RATE, stale_s=5.0, on_done=None):
         for p in (ok_pin, reject_pin, *invert_pins):
             if p not in OUTPUTS:
                 raise ValueError(f"pin {p} is not an output; the outputs are pins 4 (DTR) and 7 (RTS)")
         if ok_pin == reject_pin:
             raise ValueError("OK and reject need different pins")
         self.device, self.gap_s, self.dry_run, self.retry_s, self.baud = device, gap_ms / 1000, dry_run, retry_s, baud
+        self.stale_s, self.on_done = stale_s, on_done
+        self.expired = 0                         # pulses dropped because they waited too long in the queue
         self.pins = {"ok": ok_pin, "reject": reject_pin}
         self.pulse_s = {"ok": ok_ms / 1000, "reject": reject_ms / 1000}
         self.idle_state = {p: p in invert_pins for p in OUTPUTS}  # unused output rests False
@@ -146,6 +159,20 @@ class PulseOutput:
             st.update({f"{name} pin {p}": int(getattr(self.ser, a)) for p, (name, a) in INPUTS.items()})
         return st
 
+    def health(self) -> dict:
+        """For the UI: port name, whether it is open, the last error, the inputs, and pulses waiting."""
+        if self.dry_run:
+            return {"port": None, "open": False, "off": True, "waiting": self.q.qsize()}
+        h = {"port": self.port, "open": self.ser is not None, "off": False, "waiting": self.q.qsize()}
+        if self.ser is None:
+            h["error"] = self.last_error
+        else:
+            try:
+                h["inputs"] = self.inputs()
+            except (serial.SerialException, OSError, TypeError, AttributeError):
+                pass
+        return h
+
     def inputs(self) -> dict:
         """The two digital inputs: {'DI1': bool (pin 1, DCD), 'DI2': bool (pin 6, DSR)}; {} if no port."""
         if self.ser is None:
@@ -179,11 +206,32 @@ class PulseOutput:
                 self._close()
             return stage
 
+    def _done(self, ref, kind, outcome, due):
+        if self.on_done is not None:
+            try:
+                self.on_done(ref, kind, outcome, round((time.monotonic() - due) * 1000, 1))
+            except Exception as e:  # a reporting problem must never stop the pulses
+                self._warn(f"output report failed: {e}")
+
     def _run(self):
         while (item := self.q.get()) is not None:
-            kind, due = item
+            kind, due, ref = item
             pin, tries = self.pins[kind], 0
+            if self.dry_run:
+                time.sleep(self.pulse_s[kind])
+                self.sent += 1
+                self._done(ref, kind, "off", due)
+                time.sleep(self.gap_s)
+                continue
+            if time.monotonic() - due > self.stale_s:  # stuck behind other pulses for too long: it would be late
+                self.expired += 1
+                self.errors += 1
+                self._warn(f"{kind.upper()} pulse (pin {pin}) dropped: it waited {time.monotonic() - due:.1f} s "
+                           f"in the queue (more than {self.stale_s:.0f} s)")
+                self._done(ref, kind, "expired", due)
+                continue
             while True:
+                t_on = time.monotonic()
                 result = self._send(kind)
                 if result == "cut":  # it was on: the receiver may have seen it, so sending again could double it
                     self.cut += 1
@@ -196,6 +244,9 @@ class PulseOutput:
                         self.late += 1
                         self._warn(f"{kind.upper()} pulse (pin {pin}) sent {time.monotonic() - due:.1f} s late, "
                                    f"after the adapter came back")
+                    if self.on_done is not None:  # wait_ms: request -> switch-on
+                        self.on_done(ref, kind, "cut" if result == "cut" else "late" if tries else "sent",
+                                     round((t_on - due) * 1000, 1))
                     break
                 tries += 1
                 if tries == 1:
@@ -204,17 +255,20 @@ class PulseOutput:
                     self.errors += 1
                     self._warn(f"{kind.upper()} pulse (pin {pin}) lost: the adapter did not come back within "
                                f"{self.retry_s:.0f} s")
+                    self._done(ref, kind, "lost", due)
                     break
                 time.sleep(0.2)
             time.sleep(self.gap_s)
 
-    def pulse(self, kind: str):
-        """Queue a pulse: kind 'ok' or 'reject'."""
-        self.q.put((kind, time.monotonic()))
+    def pulse(self, kind: str, ref=None):
+        """Queue a pulse: kind 'ok' or 'reject'; ref is handed back to on_done with the outcome."""
+        self.q.put((kind, time.monotonic(), ref))
 
-    def send_result(self, status: str, count: int, expected: int) -> str:
+    def send_result(self, status: str, count: int, expected: int, ref=None) -> str:
+        """Queue the pulse for a bag's result; returns the signal decided ('ok' / 'reject'), not whether it was
+        sent: that comes later through on_done."""
         kind = "ok" if status == "OK" and count == expected else "reject"
-        self.pulse(kind)
+        self.pulse(kind, ref)
         return kind
 
     def close(self, wait=True):
